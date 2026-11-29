@@ -16,7 +16,7 @@
 #     --output type=local,dest=docker/out \
 #     .
 
-FROM --platform=linux/amd64 ubuntu:22.04
+FROM --platform=linux/amd64 ubuntu:26.04
 
 # Avoid interactive prompts during apt installs
 ENV DEBIAN_FRONTEND=noninteractive
