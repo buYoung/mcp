@@ -233,6 +233,7 @@ class BenchChecks(unittest.TestCase):
         self.assertEqual(cwd, source.resolve())
         self.assertFalse(any(arg.startswith(("features.shell_tool=", "features.unified_exec=")) for arg in args))
         self.assertIn("features.apps=false", args)
+        self.assertIn("skills.include_instructions=false", args)
         self.assertEqual(json.loads((folder / "cli-policy.json").read_text())["denied_product_state"], [str(source.resolve() / ".codemap")])
         self.assertIn("agents.enabled=false", args)
         self.assertTrue(any('tools."read".output_token_limit=100000' in arg for arg in args))

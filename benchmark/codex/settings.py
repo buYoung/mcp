@@ -38,8 +38,8 @@ def execution_settings(solver_model: str | None = None) -> dict:
             "grader_model": profile["grader"]["model"], "grader_reasoning_effort": profile["grader"]["reasoning_effort"],
             "seed": profile["seed"], "concurrency": profile["concurrency"], "limits": copy.deepcopy(profile["limits"]),
             "grader_timeout_seconds": profile["grader_timeout_seconds"],
-            # A grading packet carries the fixed evidence (~67-98 KB per question) plus each cited range; 384 KiB stays near 115K Astra tokens.
-            "batch_limits": {"bytes": 384 * 1024},
+            # A grading packet carries the fixed evidence plus each cited range; 768 KiB (~200K Astra tokens, <272K context) fits deep multi-crate Rust answers without compaction.
+            "batch_limits": {"bytes": 768 * 1024},
             **{key: copy.deepcopy(profile[key]) for key in ("native_output_policy", "tool_access", "index_mode")}}
 
 

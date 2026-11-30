@@ -40,8 +40,8 @@
     "id": "codemap-search",
     "target_release": "1.1.0",
     "version": "1.1.0",
-    "git_ref": "codemap-v1.1.0",
-    "commit": "49bf5d5bd6eed02696c8d9e1ceb8309e101671bb",
+    "git_ref": "trial-zed-compact-v1",
+    "commit": "a0fbbfe8bf17591cb00f70f3a2b24cf535f9186b",
     "source_and_binary_pin_status": "release_source_frozen_binary_at_preparation"
   },
   "required_comparison_ids": [

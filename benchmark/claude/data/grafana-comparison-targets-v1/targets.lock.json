@@ -26,13 +26,13 @@
         "commit": "c0a598f5a49abf2014f67e806075d8ad267c9efb"
       }
     },
-    "bevy": {
-      "id": "bevy-routes-v1",
-      "manifest_path": "../../../data/bevy-routes-v1/manifest.json",
-      "manifest_sha256": "265916b100a85addb4bba10e8e74daa4d041572d2847fe8ba36d3e58764ae4e5",
+    "zed": {
+      "id": "zed-routes-v1",
+      "manifest_path": "../../../data/zed-routes-v1/manifest.json",
+      "manifest_sha256": "633c7ee64db1a85be72b6b71ac9e00e4150e3ff117aa4c2c6aace1fa231b3a0c",
       "source": {
-        "repository": "bevyengine/bevy",
-        "commit": "5c485c424a0834de2a701c85af364ec72367bb22"
+        "repository": "zed-industries/zed",
+        "commit": "985bbf42e684ef5b5a9312a6abf075aeafbaf5b9"
       }
     }
   },
@@ -40,8 +40,8 @@
     "id": "codemap-search",
     "target_release": "1.1.0",
     "version": "1.1.0",
-    "git_ref": "codemap-v1.1.0",
-    "commit": "49bf5d5bd6eed02696c8d9e1ceb8309e101671bb",
+    "git_ref": "trial-zed-compact-v1",
+    "commit": "a0fbbfe8bf17591cb00f70f3a2b24cf535f9186b",
     "source_and_binary_pin_status": "release_source_frozen_binary_at_preparation"
   },
   "required_comparison_ids": [
@@ -321,7 +321,7 @@
     "grader_runs": 0
   },
   "provenance_file": "provenance.json",
-  "revision_reason": "codemap-search 1.1.0(codemap-v1.1.0), Grafana/Bevy 다중 타겟, pi 1.7.0 / bridge 0.14.9 / adapter 0.1.8, codex 0.172.0 / claude-code 2.1.332 고정.",
+  "revision_reason": "codemap-search 1.1.0(codemap-v1.1.0), Grafana/Zed 다중 타겟, pi 1.7.0 / bridge 0.14.9 / adapter 0.1.8, codex 0.172.0 / claude-code 2.1.332 고정.",
   "previous_lock_sha256": "29b62f663ae1679ebe9e98d315f68947aabf0a821ce58ffaffeb3795007bac63",
   "pi_toolchain": {
     "install_flags": [
@@ -362,8 +362,8 @@
     },
     "status": "published",
     "behavior_probe": {
-      "path": "/Volumes/Samsung_990_PRO/wsg11/18cedfb909b51d67/behavior-probe/result.json",
-      "sha256": "e9bc4321025229b42da27f5b33f914b6cfc7058ad3849920f820fa2b969a3e6b",
+      "path": "/Volumes/Samsung_990_PRO/wsz11/8a63088f988ad56e/behavior-probe/result.json",
+      "sha256": "42b6e5ef2c645e6f23db1b732d74abbb1f8914cb2d3324a6e3e102448026b2bd",
       "node_modules_sha256": "8ffdd3229c6215abbce52e050b2d5fe1cf40aab75de7a90c06df77f87fef6cbb"
     }
   },

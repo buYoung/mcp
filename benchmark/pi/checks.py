@@ -971,7 +971,7 @@ console.log(JSON.stringify(out));
                     runner.execute_model(self.root / backend, "fixture", settings=spec)
         subject = routes.arm_contracts()[0]
         self.assertEqual((subject["version"], subject["git_ref"], subject["commit"]),
-                         ("1.1.0", "codemap-v1.1.0", "49bf5d5bd6eed02696c8d9e1ceb8309e101671bb"))
+                         ("1.1.0", "trial-zed-compact-v1", "a0fbbfe8bf17591cb00f70f3a2b24cf535f9186b"))
 
     def test_pi_codemode_extension_keeps_native_execution_and_disables_models(self):
         from .pi_client import codemode_extension_source

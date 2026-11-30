@@ -49,7 +49,7 @@ class BenchChecks(unittest.TestCase):
         from . import route_contract as routes
         subject = routes.arm_contracts()[0]
         self.assertEqual((subject["version"], subject["git_ref"], subject["commit"]),
-                         ("1.1.0", "codemap-v1.1.0", "49bf5d5bd6eed02696c8d9e1ceb8309e101671bb"))
+                         ("1.1.0", "trial-zed-compact-v1", "a0fbbfe8bf17591cb00f70f3a2b24cf535f9186b"))
         profile = routes.load_profile()
         self.assertEqual(routes.solver_measurement_modes(), ("direct",))
         self.assertEqual(routes.solver_measurement_modes("claude-opus-5-5"), ("direct",))
@@ -507,7 +507,8 @@ class BenchChecks(unittest.TestCase):
         self.assertTrue(pi_audit.audit_system({"sections": {"preamble": "Use CodeGraph to inspect source."}}, native))
         body["input"][0]["content"] = "Use CodeGraph to inspect source."
         self.assertTrue(pi_audit.audit_request(body, native))
-        self.assertTrue(pi_audit.audit_text("SMOKE grafana alerting-alertmanager"))
+        from . import route_contract as routes
+        self.assertTrue(pi_audit.audit_text(f"SMOKE {routes.TARGET_FORBIDDEN_WORD} alerting-alertmanager"))
         text = "Source: file:///tmp/%62ench/private.txt"
         native["initialize"]["instructions"] = text
         self.assertTrue(any(v["kind"] == "absolute_path" for v in pi_audit.audit_text(text, inventory=native, product_owned=True)))

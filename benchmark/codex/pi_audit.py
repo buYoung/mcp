@@ -40,6 +40,12 @@ def forbidden_words() -> tuple[str, ...]:
     return (*settings.IDENTIFYING_PATH_WORDS, *routes.QUESTION_IDS, "smoke", routes.TARGET_FORBIDDEN_WORD)
 
 
+def _word_matches(word: str, text: str) -> bool:
+    if word == routes.TARGET_FORBIDDEN_WORD and len(word) <= 3:
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text, re.IGNORECASE))
+    return word.lower() in text.lower()
+
+
 def tool_snippet(tool: dict) -> str:
     # Adapter 7.0.0 utils.truncateAtWord(description, 100); bridge forwards this exact bullet.
     description = tool.get("description", "")
@@ -74,7 +80,7 @@ def path_violations(text: str, location: str) -> list[dict]:
         path = match.group().rstrip(",;:.)}")
         for component in path.split("/"):
             for word in forbidden_words():
-                if word.lower() in component.lower():
+                if _word_matches(word, component):
                     errors.append({"location": location, "kind": "absolute_path", "word": word, "path": path})
     return errors
 
@@ -98,7 +104,7 @@ def audit_text(value, *, inventory: dict | None = None, product_owned=False) -> 
             # pi renders parameter descriptions as TypeScript line comments in codemode declarations.
             text = text.replace("\n".join("// " + line for line in exempt.splitlines()), "[native]")
         for word in words:
-            if word.lower() in text.lower():
+            if _word_matches(word, text):
                 violations.append({"location": location, "kind": "harness_text", "word": word})
     return violations
 
@@ -357,6 +363,12 @@ def capture(folder: Path, state: dict, spec: dict, prompt: str) -> dict:
         require(process.returncode == 0 and len(provider.requests) == 1 and not provider.errors, "local request capture failed")
         body = provider.requests[0]
         violations = audit_request(body, inventory)
+        instructions = inventory.get("initialize", {}).get("instructions", "")
+        system = [body.get("instructions", body.get("system", "")),
+                  *[item for item in body.get("input", body.get("messages", []))
+                    if item.get("type") != "additional_tools" and item.get("role") in {"system", "developer"}]]
+        if instructions.strip() and not any(instructions in text for _, text in strings(system)):
+            violations.append({"kind": "missing_full_server_instructions"})
         expected = ({"codemode"} if spec.get("measurement_mode") == "codemode" else
                     {pi_client.navigation_tool_name(name) for name in relay["enabled_tools"]} if relay else {"bash"})
         declared = declared_tool_names(body)
