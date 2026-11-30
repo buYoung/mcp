@@ -291,11 +291,13 @@ async fn test_events_source_routes_support_freshness_and_delete() {
 #[tokio::test]
 async fn test_events_source_routes_input_limit_and_disabled() {
     let body="const routes=new Map();\nexport function register(handler) { routes.set('tick',handler); }\nexport function dispatch() { routes.get('tick')(); }\n";
-    let large = format!("{body}\n/*{}*/\n", "x".repeat(524288));
+    let limit = codemap_search::events::SOURCE_BYTES_PER_FILE;
+    let large = format!("{body}\n/*{}*/\n", "x".repeat(limit));
+    let large_config = format!("{CONFIG}[index]\nmax_file_size = {}\n", limit * 2);
     let repo = create_mock_repo(&[
         ("src/small.js", body),
         ("src/large.js", &large),
-        (".codemap/config.toml", CONFIG),
+        (".codemap/config.toml", &large_config),
     ])
     .unwrap();
     let mut client = isolated_client(repo.path()).await;
@@ -316,7 +318,7 @@ async fn test_events_source_routes_input_limit_and_disabled() {
     .await;
     assert!(
         !capped.contains("callback invocation candidate")
-            && capped.contains("524288")
+            && capped.contains(&limit.to_string())
             && capped.contains("input unavailable"),
         "{capped}"
     );

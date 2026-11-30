@@ -290,6 +290,7 @@ fn precise_navigation_callers(
     runtime_state: AnnotationRuntimeState,
     root: &Path,
     resolver: &super::resolution::SourceResolver<'_>,
+    rust_crates: Option<&super::RustCrateGraph>,
     deadline: Option<Instant>,
     is_cut_short: &mut bool,
 ) -> Option<ConfirmedCallers> {
@@ -302,6 +303,26 @@ fn precise_navigation_callers(
             is_partial: false,
         });
     }
+    let is_rust_target = target_file_path.ends_with(".rs");
+    let rust_crate_local = is_rust_target
+        && rust_crates.is_some()
+        && resolver.is_rust_crate_local_symbol(target_file_path, target);
+    let can_reach_target = |candidate_path: &str| -> bool {
+        if !is_rust_target {
+            return true;
+        }
+        let Some(crates) = rust_crates else {
+            return true;
+        };
+        if !candidate_path.ends_with(".rs") {
+            return false;
+        }
+        if rust_crate_local {
+            crates.same_crate(candidate_path, target_file_path)
+        } else {
+            crates.can_file_reach(candidate_path, target_file_path)
+        }
+    };
     let mut inspected = 0usize;
     let mut caller_entries = Vec::new();
     let mut seen = HashSet::new();
@@ -309,7 +330,7 @@ fn precise_navigation_callers(
     // this exact source definition, including through conditional reexports.
     let mut relevant_names = HashSet::from([target.name.as_str()]);
     let mut is_alias_limited = false;
-    if target_file_path.ends_with(".rs") {
+    if is_rust_target {
         let mut checked_names: HashSet<&str> = HashSet::new();
         for round in 0..16 {
             let before = relevant_names.len();
@@ -331,7 +352,7 @@ fn precise_navigation_callers(
                 None => Box::new(snapshot.iter().map(|file| &**file)),
             };
             for import in import_files
-                .filter(|file| file.file_path.ends_with(".rs"))
+                .filter(|file| file.file_path.ends_with(".rs") && can_reach_target(&file.file_path))
                 .filter_map(|file| file.navigation.as_ref())
                 .flat_map(|navigation| &navigation.imports)
             {
@@ -373,11 +394,11 @@ fn precise_navigation_callers(
         None => Box::new(snapshot.iter().map(|file| &**file)),
     };
     let candidates: Vec<&ExtractedFile> = candidates
-        .filter(|file| file.navigation.is_some())
+        .filter(|file| file.navigation.is_some() && can_reach_target(&file.file_path))
         .collect();
     // Preload candidate sources across all cores before resolution; under a deadline cap the
-    // preload batch so parallel parsing speeds up large C++/Rust lookups without stalling.
-    const DEADLINE_PRELOAD_FILE_CAP: usize = 64;
+    // preload batch and stop between small chunks so parallel parsing never stalls past the limit.
+    const DEADLINE_PRELOAD_FILE_CAP: usize = 32;
     if deadline.is_none_or(|d| Instant::now() < d) {
         let mut remaining = cfg.navigation_callsite_budget;
         let file_cap = if deadline.is_some() {
@@ -406,7 +427,7 @@ fn precise_navigation_callers(
                 }
             }
         }
-        resolver.preload_sources(&files);
+        resolver.preload_sources_until(&files, deadline);
     }
     for call_file in candidates {
         let navigation = call_file.navigation.as_ref().unwrap();
@@ -586,8 +607,10 @@ fn render_symbol_annotation(
     root: &Path,
     runtime_state: AnnotationRuntimeState,
     resolver: &super::resolution::SourceResolver<'_>,
+    rust_crates: Option<&super::RustCrateGraph>,
     should_list_unresolved: bool,
     should_discover_callees: bool,
+    should_read_decorators: bool,
     deadline: Option<Instant>,
     is_cut_short: &mut bool,
 ) -> Option<SymbolAnnotation> {
@@ -602,12 +625,14 @@ fn render_symbol_annotation(
     }
 
     // --- Decorator / attribute entry-point label (on-demand source re-read). ---
-    let decorators = decorator_lines_above(file_path, sym.range.start_line, root);
-    if !decorators.is_empty() {
-        prefix.push_str(&format!(
-            "  - _framework entry-point candidate (verbatim, approximate):_ `{}`\n",
-            decorators.join(" ")
-        ));
+    if should_read_decorators {
+        let decorators = decorator_lines_above(file_path, sym.range.start_line, root);
+        if !decorators.is_empty() {
+            prefix.push_str(&format!(
+                "  - _framework entry-point candidate (verbatim, approximate):_ `{}`\n",
+                decorators.join(" ")
+            ));
+        }
     }
 
     // --- Callers (built into its own block so identical repeats can be deduped per file). ---
@@ -713,6 +738,7 @@ fn render_symbol_annotation(
         runtime_state,
         root,
         resolver,
+        rust_crates,
         deadline,
         is_cut_short,
     ) {
@@ -756,6 +782,9 @@ fn render_symbol_annotation(
         }
     } else {
         let is_common = own_def_count >= cfg.common_name_threshold;
+        let rust_crate_local = rust_crates.is_some()
+            && file_path.ends_with(".rs")
+            && resolver.is_rust_crate_local_symbol(file_path, sym);
         // Map this name's call-site hits to their enclosing fn.
         let mut caller_entries: Vec<CallerSite> = Vec::new();
         let mut seen_callers: HashSet<String> = HashSet::new();
@@ -767,6 +796,11 @@ fn render_symbol_annotation(
                 *is_cut_short = true;
                 break;
             }
+            if rust_crate_local
+                && rust_crates.is_some_and(|graph| !graph.same_crate(&hit.file_path, file_path))
+            {
+                continue;
+            }
             if !definition_is_compatible(&hit.file_path, hit.is_member_access, file_path, sym) {
                 continue;
             }
@@ -777,7 +811,10 @@ fn render_symbol_annotation(
             if is_within_same_named_fn(hit, &sym.name, index) {
                 continue;
             }
-            let file = snapshot.iter().find(|f| f.file_path == hit.file_path);
+            let file = call_lookup
+                .and_then(|lookup| lookup.file_index(&hit.file_path))
+                .and_then(|pos| snapshot.get(pos))
+                .or_else(|| snapshot.iter().find(|f| f.file_path == hit.file_path));
             let is_unresolved = if super::resolution::supports(&hit.file_path) {
                 match file.map(|file| {
                     resolver.caller_match(file, &hit.name, hit.line_number, file_path, sym)
@@ -846,6 +883,12 @@ fn render_symbol_annotation(
                     .iter()
                     .filter(|h| h.name == sym.name && !h.is_call)
                 {
+                    if rust_crate_local
+                        && rust_crates
+                            .is_some_and(|graph| !graph.same_crate(&hit.file_path, file_path))
+                    {
+                        continue;
+                    }
                     // Exclude references inside same-named definition ranges and import/use lines.
                     if !definition_is_compatible(
                         &hit.file_path,
@@ -966,6 +1009,11 @@ fn render_symbol_annotation(
                 *is_cut_short = true;
                 break;
             }
+            if rust_crate_local
+                && rust_crates.is_some_and(|graph| !graph.same_crate(&hit.file_path, file_path))
+            {
+                continue;
+            }
             if !definition_is_compatible(&hit.file_path, hit.is_member_access, file_path, sym) {
                 continue;
             }
@@ -1029,7 +1077,10 @@ fn render_symbol_annotation(
     // shows only disambiguated, actionable callees plus a visible "(+N ambiguous suppressed)" note
     // instead of a wall of unactionable lines. ---
     let mut suffix = String::new();
-    let current_file = snapshot.iter().find(|file| file.file_path == file_path);
+    let current_file = call_lookup
+        .and_then(|lookup| lookup.file_index(file_path))
+        .and_then(|pos| snapshot.get(pos))
+        .or_else(|| snapshot.iter().find(|file| file.file_path == file_path));
     let callees: Vec<DiscoveredCallee> = if !should_discover_callees {
         Vec::new()
     } else {
@@ -1448,6 +1499,9 @@ pub(crate) struct LiveCallerLimits<'a> {
     pub(crate) is_index_current: bool,
     /// The snapshot's files by recorded call and import names.
     pub(crate) call_lookup: &'a super::CallLookup,
+    /// Optional workspace Cargo crate dependency graph for pruning impossible cross-crate Rust
+    /// caller lookups before touching disk or invoking tree-sitter.
+    pub(crate) rust_crates: Option<&'a super::RustCrateGraph>,
     pub(crate) deadline: Instant,
 }
 
@@ -1564,49 +1618,8 @@ fn annotate_with_presentation(
                 || lookup_compatible_candidates(&sym.name, file_path, false, &index).len()
                     < cfg.caller_omit_def_threshold)
     };
-    // Union of every non-fallback matched `fn` name across all detail files → one scan.
-    let mut names: Vec<String> = Vec::new();
-    let mut extra_files: HashSet<String> = HashSet::new();
-    for req in requests {
-        if req.is_fallback {
-            continue;
-        }
-        for sym in req
-            .symbols
-            .iter()
-            .filter(|s| s.kind == "fn" && is_annotated(req.file_path, s))
-        {
-            names.push(sym.name.clone());
-            extra_files.insert(req.file_path.to_string());
-        }
-    }
-    names.sort();
-    names.dedup();
-    let scan_options = ScanOptions {
-        unchanged_calls: limits.as_ref().map(|limits| IndexedFiles {
-            snapshot,
-            call_lookup: limits.call_lookup,
-            mtime: limits.indexed_mtime,
-            extra_files: &extra_files,
-        }),
-        deadline: limits.as_ref().map(|limits| limits.deadline),
-        indexed_walk: limits
-            .as_ref()
-            .filter(|limits| limits.is_index_current)
-            .map(|limits| (snapshot, limits.call_lookup)),
-    };
-    let scan = scan_workspace(&names, cfg, root, &index, &scan_options)?;
-    let deadline = scan_options.deadline;
-    let mut is_partial = scan.is_past_deadline;
-
-    let mut annotations: HashMap<(String, usize), SymbolAnnotation> = HashMap::new();
-    let mut exact_annotations = HashMap::new();
-    // Two-counter: the annotation budget is the smaller of the sub-budget and the
-    // remaining overall-cap space; both deplete as annotations are reserved. Reservation is
-    // against the FULL (un-deduped) length — the render-order dedup only ever emits that or
-    // less, so the reserved cap is never exceeded at emission time.
-    let mut sub_remaining = cfg.annotation_sub_budget;
-    let mut overall_remaining = available_bytes;
+    let rust_crates = limits.as_ref().and_then(|limits| limits.rust_crates);
+    let should_read_decorators = limits.is_none();
     let work_items: Vec<(&str, &ExtractedSymbol)> = requests
         .iter()
         .filter(|req| !req.is_fallback)
@@ -1617,6 +1630,87 @@ fn annotate_with_presentation(
                 .map(|s| (req.file_path, s))
         })
         .collect();
+    // Union of every non-fallback matched `fn` name across all detail files → one scan.
+    let mut names: Vec<String> = Vec::new();
+    let mut extra_files: HashSet<String> = HashSet::new();
+    for &(req_file_path, sym) in &work_items {
+        if sym.kind == "fn" {
+            names.push(sym.name.clone());
+            extra_files.insert(req_file_path.to_string());
+        }
+    }
+    names.sort();
+    names.dedup();
+    // When every target is a Rust file and a Cargo crate graph is available, skip files in
+    // unreachable crates before opening them on disk.
+    let rust_scan_targets: Option<Vec<(&str, bool)>> = rust_crates.and_then(|_| {
+        if work_items.is_empty() || !work_items.iter().all(|(p, _)| p.ends_with(".rs")) {
+            return None;
+        }
+        let mut by_file: HashMap<&str, bool> = HashMap::new();
+        for &(path, sym) in &work_items {
+            let crate_local = resolver.is_rust_crate_local_symbol(path, sym);
+            by_file
+                .entry(path)
+                .and_modify(|all_local| *all_local &= crate_local)
+                .or_insert(crate_local);
+        }
+        Some(by_file.into_iter().collect())
+    });
+    let rust_file_filter = |candidate: &str| -> bool {
+        let Some(crates) = rust_crates else {
+            return true;
+        };
+        let Some(targets) = rust_scan_targets.as_ref() else {
+            return true;
+        };
+        if !candidate.ends_with(".rs") {
+            return false;
+        }
+        targets.iter().any(|&(target_path, all_local)| {
+            if all_local {
+                crates.same_crate(candidate, target_path)
+            } else {
+                crates.can_file_reach(candidate, target_path)
+            }
+        })
+    };
+    let total_deadline = limits.as_ref().map(|limits| limits.deadline);
+    // Reserve at least 60% of the deadline for precise navigation resolution so the name-match
+    // fallback scan can never starve source-proven caller resolution.
+    let scan_deadline = total_deadline.map(|total| {
+        let now = Instant::now();
+        let remaining = total.saturating_duration_since(now);
+        now + (remaining * 2 / 5)
+    });
+    let scan_options = ScanOptions {
+        unchanged_calls: limits.as_ref().map(|limits| IndexedFiles {
+            snapshot,
+            call_lookup: limits.call_lookup,
+            mtime: limits.indexed_mtime,
+            extra_files: &extra_files,
+        }),
+        deadline: scan_deadline,
+        indexed_walk: limits
+            .as_ref()
+            .filter(|limits| limits.is_index_current)
+            .map(|limits| (snapshot, limits.call_lookup)),
+        file_filter: rust_scan_targets
+            .as_ref()
+            .map(|_| &rust_file_filter as &(dyn Fn(&str) -> bool + Sync)),
+    };
+    let scan = scan_workspace(&names, cfg, root, &index, &scan_options)?;
+    let deadline = total_deadline;
+    let mut is_partial = scan.is_past_deadline;
+
+    let mut annotations: HashMap<(String, usize), SymbolAnnotation> = HashMap::new();
+    let mut exact_annotations = HashMap::new();
+    // Two-counter: the annotation budget is the smaller of the sub-budget and the
+    // remaining overall-cap space; both deplete as annotations are reserved. Reservation is
+    // against the FULL (un-deduped) length — the render-order dedup only ever emits that or
+    // less, so the reserved cap is never exceeded at emission time.
+    let mut sub_remaining = cfg.annotation_sub_budget;
+    let mut overall_remaining = available_bytes;
     let total_items = work_items.len();
     for (idx, (req_file_path, sym)) in work_items.into_iter().enumerate() {
         let budget = sub_remaining.min(overall_remaining);
@@ -1656,8 +1750,10 @@ fn annotate_with_presentation(
             root,
             runtime_state,
             resolver,
+            rust_crates,
             should_list_unresolved,
             should_discover_callees,
+            should_read_decorators,
             sym_deadline,
             &mut sym_partial,
         ) {

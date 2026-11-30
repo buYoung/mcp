@@ -367,6 +367,7 @@ pub(super) fn render_static_collection_edges(
     snapshot: &crate::index::PublishedIndexSnapshot,
     records: Vec<&crate::index::StaticCollectionRecord>,
     workspace_scope: Option<&str>,
+    test_filter: Option<&crate::callers::test_code::TestCodeFilter>,
     available_bytes: usize,
 ) -> String {
     use crate::parser::StaticCollectionEdgeKind;
@@ -376,9 +377,14 @@ pub(super) fn render_static_collection_edges(
         return String::new();
     }
 
+    let is_excluded_test = |record: &crate::index::StaticCollectionRecord| {
+        test_filter.is_some_and(|filter| filter.is_excluded(&record.file_path, &record.edge.range))
+    };
     let mut producers: Vec<_> = records
         .iter()
-        .filter(|record| record.edge.kind == StaticCollectionEdgeKind::Producer)
+        .filter(|record| {
+            record.edge.kind == StaticCollectionEdgeKind::Producer && !is_excluded_test(record)
+        })
         .collect();
     let is_displayed = |record: &crate::index::StaticCollectionRecord| {
         anchors.iter().any(|(path, start, end)| {
@@ -391,10 +397,9 @@ pub(super) fn render_static_collection_edges(
     // resolves ties, but irrelevant counterparts can no longer consume the pair budget first.
     producers.sort_by_key(|record| !is_displayed(record));
     let mut consumers_by_collection = std::collections::HashMap::new();
-    for record in records
-        .iter()
-        .filter(|record| record.edge.kind == StaticCollectionEdgeKind::Consumer)
-    {
+    for record in records.iter().filter(|record| {
+        record.edge.kind == StaticCollectionEdgeKind::Consumer && !is_excluded_test(record)
+    }) {
         let edge = &record.edge;
         consumers_by_collection
             .entry((

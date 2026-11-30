@@ -64,17 +64,32 @@ fn matching_preproc_conditions(
     Some(base_labels)
 }
 
-fn active(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activity {
+    Unconditional,
+    RustFeatureModule,
+    Inactive,
+}
+
+fn activity(
     language: &str,
     path: &str,
     range: &CodeRange,
     conditions: &[String],
     resolver: &SourceResolver<'_>,
-) -> bool {
+) -> Activity {
     if language == "rust" {
-        resolver.condition_at(path, range) == Some(true)
+        if resolver.condition_at(path, range) == Some(true) {
+            Activity::Unconditional
+        } else if resolver.is_rust_feature_module_item(path, range) {
+            Activity::RustFeatureModule
+        } else {
+            Activity::Inactive
+        }
+    } else if conditions.is_empty() {
+        Activity::Unconditional
     } else {
-        conditions.is_empty()
+        Activity::Inactive
     }
 }
 
@@ -93,8 +108,10 @@ impl ImplementationIndex {
             for (file, unit, typ) in declarations {
                 let path = self.files[file].file_path.clone();
                 // A type that the language specializes by its arguments has no bases of its own.
+                let decl_activity =
+                    activity(&language, &path, &typ.range, &typ.conditions, resolver);
                 if !self.accepts_decl(&language, &typ, typ.parameters.len())
-                    || !active(&language, &path, &typ.range, &typ.conditions, resolver)
+                    || decl_activity == Activity::Inactive
                 {
                     continue;
                 }
@@ -134,12 +151,18 @@ impl ImplementationIndex {
                         } else {
                             Vec::new()
                         };
+                        let mut conditions = base.conditions.clone();
+                        if decl_activity == Activity::RustFeatureModule
+                            && !conditions.iter().any(|c| c == "feature")
+                        {
+                            conditions.push("feature".to_string());
+                        }
                         self.parents[id].push(Parent {
                             owner: parent,
                             evidence,
                             is_pointer: false,
                             substitutions,
-                            conditions: base.conditions.clone(),
+                            conditions,
                         });
                     }
                 }
@@ -158,13 +181,14 @@ impl ImplementationIndex {
             };
             for (unit_id, unit) in facts.units.iter().enumerate() {
                 for block in &unit.implementations {
-                    if !active(
+                    let block_activity = activity(
                         &unit.language,
                         &file.file_path,
                         &block.owner.range,
                         &block.conditions,
                         resolver,
-                    ) {
+                    );
+                    if block_activity == Activity::Inactive {
                         continue;
                     }
                     let Some((owner, mut proof)) = self.resolve_type(
@@ -358,23 +382,29 @@ impl ImplementationIndex {
                         });
                         self.remember_proof(&proof, sources);
                         if let Some(contract) = block_contract {
+                            let conditions = if block_activity == Activity::RustFeatureModule {
+                                vec!["feature".to_string()]
+                            } else {
+                                Vec::new()
+                            };
                             self.parents[owner].push(Parent {
                                 owner: contract,
                                 evidence: proof,
                                 is_pointer: false,
                                 substitutions,
-                                conditions: Vec::new(),
+                                conditions,
                             });
                         }
                     }
                     for method in &block.methods {
-                        if active(
+                        if activity(
                             &unit.language,
                             &file.file_path,
                             &method.range,
                             &method.conditions,
                             resolver,
-                        ) {
+                        ) != Activity::Inactive
+                        {
                             self.add_method(
                                 owner,
                                 method.clone(),
@@ -450,14 +480,14 @@ impl ImplementationIndex {
                     }
                     let (base, sig_proof) = candidates.pop().unwrap();
                     let base_language = &self.unit(parent.owner).language;
-                    let base_active = active(
+                    let base_activity = activity(
                         base_language,
                         &self.methods[base].location.path,
                         &self.methods[base].declaration.range,
                         &self.methods[base].declaration.conditions,
                         resolver,
                     );
-                    let impl_active = active(
+                    let impl_activity = activity(
                         owner_language,
                         &implementation.location.path,
                         &implementation.declaration.range,
@@ -465,7 +495,7 @@ impl ImplementationIndex {
                         resolver,
                     );
                     let mut link_conditions = parent.conditions.clone();
-                    if !base_active || !impl_active {
+                    if base_activity == Activity::Inactive || impl_activity == Activity::Inactive {
                         let Some(shared_conds) = matching_preproc_conditions(
                             base_language,
                             owner_language,
@@ -484,6 +514,11 @@ impl ImplementationIndex {
                                 link_conditions.push(cond);
                             }
                         }
+                    } else if (base_activity == Activity::RustFeatureModule
+                        || impl_activity == Activity::RustFeatureModule)
+                        && !link_conditions.iter().any(|c| c == "feature")
+                    {
+                        link_conditions.push("feature".to_string());
                     }
                     if self.links.len() >= METHODS_PER_SNAPSHOT * 2 {
                         self.omitted += 1;
@@ -535,13 +570,14 @@ impl ImplementationIndex {
                         self.omitted += 1;
                         break;
                     }
-                    if !active(
+                    if activity(
                         &unit.language,
                         &file.file_path,
                         &call.range,
                         &call.conditions,
                         resolver,
-                    ) {
+                    ) == Activity::Inactive
+                    {
                         continue;
                     }
                     let Some((mut owner, mut evidence)) = self.resolve_type(
@@ -1163,6 +1199,13 @@ impl ImplementationIndex {
         if matches!(language, "javascript" | "python" | "ruby") {
             return Some(Vec::new());
         }
+        if language == "rust" {
+            // Rust forbids trait-method overloading by parameter types; inside an explicit
+            // `impl Trait for Type`, matching method name, self/static receiver, and parameter
+            // arity identifies the trait method even across associated types (`Self::SourceAsset`
+            // vs `Mesh`), elided lifetimes, or external-crate parameter types.
+            return (x.parameters.len() == y.parameters.len()).then(Vec::new);
+        }
         if !x.has_known_signature
             || !y.has_known_signature
             || x.parameters.len() != y.parameters.len()
@@ -1499,4 +1542,90 @@ fn compose_substitutions(
             sub.clone()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod rust_trait_tests {
+    use super::*;
+    use crate::parser::{CodeExtractor, TreeSitterExtractor};
+
+    #[test]
+    fn rust_explicit_trait_impl_matches_associated_types_and_feature_modules() {
+        let _config = crate::config::pin_test_config(crate::config::ResolvedConfig::default());
+        let entries = [
+            ("Cargo.toml", "[package]\nname='render'\nversion='0.1.0'\n"),
+            (
+                "src/lib.rs",
+                concat!(
+                    "#![cfg_attr(docsrs, feature(doc_cfg))]\n",
+                    "pub mod asset;\n",
+                    "pub mod mesh;\n",
+                    "#[cfg(feature = \"remote\")]\n",
+                    "pub mod remote;\n",
+                ),
+            ),
+            (
+                "src/asset.rs",
+                concat!(
+                    "pub trait RenderAsset {\n",
+                    "    type SourceAsset;\n",
+                    "    fn prepare_asset(src: Self::SourceAsset, ctx: &mut ExternalCtx) -> Self;\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "src/mesh.rs",
+                concat!(
+                    "use crate::asset::RenderAsset;\n",
+                    "pub struct Mesh;\n",
+                    "pub struct RenderMesh;\n",
+                    "impl RenderAsset for RenderMesh {\n",
+                    "    type SourceAsset = Mesh;\n",
+                    "    fn prepare_asset(_src: Mesh, _ctx: &mut ExternalCtx) -> Self { Self }\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "src/remote.rs",
+                concat!(
+                    "use crate::asset::RenderAsset;\n",
+                    "pub struct RemoteAsset;\n",
+                    "impl RenderAsset for RemoteAsset {\n",
+                    "    type SourceAsset = ();\n",
+                    "    fn prepare_asset(_src: (), _ctx: &mut ExternalCtx) -> Self { Self }\n",
+                    "}\n",
+                ),
+            ),
+        ];
+        let root = tempfile::tempdir().unwrap();
+        let extractor = TreeSitterExtractor::new();
+        let mut files = Vec::new();
+        let mut sources = HashMap::new();
+        for (path, source) in entries {
+            let full = root.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(&full, source).unwrap();
+            sources.insert(path.to_string(), source.to_string());
+            if path.ends_with(".rs") {
+                files.push(std::sync::Arc::new(
+                    extractor.extract(source, path).unwrap(),
+                ));
+            }
+        }
+        let index =
+            ImplementationIndex::build_at(std::sync::Arc::new(files), &sources, root.path());
+        assert_eq!(index.links.len(), 2, "{:#?}", index.links);
+        let mesh_link = index
+            .links
+            .iter()
+            .find(|l| index.methods[l.implementation].location.path == "src/mesh.rs")
+            .expect("expected unconditional RenderMesh impl link");
+        assert!(mesh_link.conditions.is_empty());
+        let remote_link = index
+            .links
+            .iter()
+            .find(|l| index.methods[l.implementation].location.path == "src/remote.rs")
+            .expect("expected feature-module RemoteAsset impl link");
+        assert_eq!(remote_link.conditions, vec!["feature".to_string()]);
+    }
 }

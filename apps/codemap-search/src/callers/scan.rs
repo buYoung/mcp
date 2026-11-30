@@ -217,6 +217,9 @@ pub(super) struct ScanOptions<'a> {
     /// Indexed files the filesystem watcher keeps current, with their lookup by recorded call
     /// and import names. They are scanned in place of a workspace walk.
     pub(super) indexed_walk: Option<(&'a [std::sync::Arc<ExtractedFile>], &'a super::CallLookup)>,
+    /// Optional reachability predicate (e.g. Cargo crate dependency DAG) to skip files that can
+    /// never reference any target symbol before touching disk.
+    pub(super) file_filter: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
 }
 
 /// Whether `display` is an indexed file that has not changed since extraction and records no
@@ -466,9 +469,15 @@ pub(super) fn scan_workspace(
                 positions.dedup();
             }
             const INDEXED_BATCH_FILES: usize = 32;
+            const INDEXED_DEADLINE_BATCH_FILES: usize = 8;
+            let batch_size = if options.deadline.is_some() {
+                INDEXED_DEADLINE_BATCH_FILES
+            } else {
+                INDEXED_BATCH_FILES
+            };
             let threads = crate::parallel::threads();
             if positions.len() >= 8 && threads > 1 {
-                for chunk in positions.chunks(INDEXED_BATCH_FILES) {
+                for chunk in positions.chunks(batch_size) {
                     if is_past() {
                         is_past_deadline = true;
                         break;
@@ -477,6 +486,9 @@ pub(super) fn scan_workspace(
                         .iter()
                         .filter_map(|&position| {
                             let display = files[position].file_path.as_str();
+                            if options.file_filter.is_some_and(|allow| !allow(display)) {
+                                return None;
+                            }
                             let path = root.join(display);
                             if !is_scanned_source(&path) || test_filter.is_file_excluded(display) {
                                 return None;
@@ -513,6 +525,9 @@ pub(super) fn scan_workspace(
                         break;
                     }
                     let display = file.file_path.as_str();
+                    if options.file_filter.is_some_and(|allow| !allow(display)) {
+                        continue;
+                    }
                     let path = root.join(display);
                     if !is_scanned_source(&path) {
                         continue;

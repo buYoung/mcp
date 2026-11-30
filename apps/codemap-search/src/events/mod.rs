@@ -11,8 +11,8 @@ mod model;
 mod source_routes;
 pub use model::*;
 
-pub const SOURCE_BYTES_PER_FILE: usize = 512 * 1024;
-pub const SOURCE_BYTES_PER_SNAPSHOT: usize = 64 * 1024 * 1024;
+pub const SOURCE_BYTES_PER_FILE: usize = 2 * 1024 * 1024;
+pub const SOURCE_BYTES_PER_SNAPSHOT: usize = 128 * 1024 * 1024;
 pub const SOURCE_FILES_PER_SNAPSHOT: usize = 4096;
 pub const ENDPOINTS_PER_FILE: usize = 256;
 pub const ENDPOINTS_PER_QUERY: usize = 128;

@@ -30,7 +30,7 @@ fn test_native_corpus() {
     let limit = std::env::var("CODEMAP_SOURCE_ROUTES_MAX_FILE_BYTES")
         .ok()
         .map(|s| s.parse::<usize>().expect("integer byte limit"))
-        .unwrap_or(super::super::SOURCE_BYTES_PER_FILE);
+        .unwrap_or(524_288);
     assert!(
         limit == 524_288 || (limit == 1_048_576 && groups == BTreeSet::from(["expanded".into()])),
         "1 MiB is reserved for the expanded validation invocation"

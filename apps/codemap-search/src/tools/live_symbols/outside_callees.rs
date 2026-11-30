@@ -18,15 +18,27 @@ const CALLEES_PER_FUNCTION: usize = 4;
 const TRAILER_BYTE_CAP: usize = 1024;
 /// Time cap so callee resolution stays imperceptible even on large files.
 const TRAILER_TIME_BUDGET: Duration = Duration::from_millis(150);
+/// Cross-file callees whose effective workspace fan-in meets both this file floor and this
+/// percentage of same-language indexed files are ubiquitous infrastructure primitives (runtime /
+/// UI / framework helpers). Suppressing them keeps `CALLEES_PER_FUNCTION` focused on domain edges.
+const UBIQUITOUS_CALLEE_MIN_FILES: usize = 40;
+const UBIQUITOUS_CALLEE_PCT: usize = 3;
 pub(crate) const HEADER: &str = "[Calls to definitions outside this window (static analysis)]";
 
+fn is_ubiquitous_cross_file_callee(effective_fan_in: usize, lang_files: usize) -> bool {
+    let threshold = (lang_files * UBIQUITOUS_CALLEE_PCT / 100).max(UBIQUITOUS_CALLEE_MIN_FILES);
+    effective_fan_in >= threshold
+}
+
 /// Compact 1-line-per-function trailer listing source-confirmed definitions called inside
-/// `(path, start..=end)` whose definitions live outside `(path, start..=end)`.
-pub(super) fn trailer(
+/// `(path, start..=end)` whose definitions live outside `(path, start..=end)`, reusing a warm
+/// shared `SourceResolver` when supplied and supporting zero-I/O fair-share budget shrinking.
+pub(super) fn compute_with_resolver(
     engine: &EngineSupervisor,
     output: &LiveOutput,
     byte_cap: usize,
-) -> Option<String> {
+    shared: Option<&super::SharedTrailerContext<'_, '_>>,
+) -> Option<super::ComputedTrailer> {
     let byte_cap = byte_cap.min(TRAILER_BYTE_CAP);
     if !output.should_list_outside_callers || byte_cap < HEADER.len() + 64 {
         return None;
@@ -42,8 +54,52 @@ pub(super) fn trailer(
     {
         return None;
     }
-    let root = crate::workspace::root_dir().ok()?;
     let path = anchor.file_path.as_str();
+    if let Some(ctx) = shared {
+        return trailer_in_context(
+            path,
+            (start, end),
+            byte_cap,
+            ctx.root,
+            ctx.filter,
+            ctx.snapshot,
+            ctx.files,
+            ctx.resolver,
+        );
+    }
+    let root = crate::workspace::root_dir().ok()?;
+    let filter = crate::callers::test_code::TestCodeFilter::from_config(&root);
+    let snapshot = engine.published_snapshot();
+    let source_files = snapshot.codemap();
+    let resolver = crate::callers::resolution::SourceResolver::with_lookup(
+        &source_files,
+        &root,
+        snapshot.call_lookup(),
+    )
+    .with_implementations(snapshot.implementations());
+    trailer_in_context(
+        path,
+        (start, end),
+        byte_cap,
+        &root,
+        &filter,
+        &snapshot,
+        &source_files,
+        &resolver,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trailer_in_context<'a>(
+    path: &str,
+    (start, end): (usize, usize),
+    byte_cap: usize,
+    root: &std::path::Path,
+    filter: &crate::callers::test_code::TestCodeFilter,
+    snapshot: &crate::index::PublishedIndexSnapshot,
+    source_files: &'a [std::sync::Arc<crate::parser::ExtractedFile>],
+    resolver: &crate::callers::resolution::SourceResolver<'a>,
+) -> Option<super::ComputedTrailer> {
     let source_path = root.join(path);
     if !crate::callers::resolution::supports(path)
         || crate::lang::spec_for_path(&source_path).is_none()
@@ -51,14 +107,11 @@ pub(super) fn trailer(
     {
         return None;
     }
-    let filter = crate::callers::test_code::TestCodeFilter::from_config(&root);
     if filter.is_file_excluded(path)
         || crate::workspace::source_encoding_exclusion(&source_path).is_some()
     {
         return None;
     }
-    let snapshot = engine.published_snapshot();
-    let source_files = snapshot.codemap();
     let call_lookup = snapshot.call_lookup();
     let file = call_lookup
         .file_index(path)
@@ -93,9 +146,7 @@ pub(super) fn trailer(
         return None;
     }
     let deadline = Instant::now() + TRAILER_TIME_BUDGET;
-    let resolver =
-        crate::callers::resolution::SourceResolver::with_lookup(&source_files, &root, call_lookup)
-            .with_implementations(snapshot.implementations());
+    let fan_in = call_lookup.callee_fan_in(source_files);
 
     let mut rows: Vec<String> = Vec::new();
     for function in functions {
@@ -103,7 +154,7 @@ pub(super) fn trailer(
             break;
         }
         let mut seen_targets: HashSet<(&str, usize)> = HashSet::new();
-        let mut targets: Vec<(bool, String, usize, String)> = Vec::new();
+        let mut targets: Vec<(bool, usize, String, usize, String)> = Vec::new();
         for call in &navigation.calls {
             if call.range.start_line < start || call.range.start_line > end {
                 continue;
@@ -141,19 +192,31 @@ pub(super) fn trailer(
                 continue;
             }
             let is_same_file = target_path == path;
+            let effective_fan_in = fan_in.effective_fan_in(target_path, target.symbol);
+            let lang_files = fan_in.language_file_count(target_path);
+            if !is_same_file && is_ubiquitous_cross_file_callee(effective_fan_in, lang_files) {
+                continue;
+            }
             let label = format_target(target.symbol, target_path, path);
-            targets.push((is_same_file, target_path.to_string(), target_line, label));
+            targets.push((
+                is_same_file,
+                effective_fan_in,
+                target_path.to_string(),
+                target_line,
+                label,
+            ));
         }
         if targets.is_empty() {
             continue;
         }
-        // Cross-file jumps first, then same-file definitions outside the read window.
-        targets.sort_by(|a, b| (a.0, &a.1, a.2).cmp(&(b.0, &b.1, b.2)));
+        // Cross-file jumps first, ranked by specificity (lowest workspace fan-in first), then
+        // deterministic path/line order so rare domain callees beat generic helpers.
+        targets.sort_by(|a, b| (a.0, a.1, &a.2, a.3).cmp(&(b.0, b.1, &b.2, b.3)));
         let total = targets.len();
         let shown: Vec<&str> = targets
             .iter()
             .take(CALLEES_PER_FUNCTION)
-            .map(|(_, _, _, label)| label.as_str())
+            .map(|(_, _, _, _, label)| label.as_str())
             .collect();
         let fn_name = function
             .name
@@ -173,6 +236,13 @@ pub(super) fn trailer(
     if rows.is_empty() {
         return None;
     }
+    let text = render_rows(&rows, byte_cap)?;
+    Some(super::ComputedTrailer::resizable(text, move |cap| {
+        render_rows(&rows, cap)
+    }))
+}
+
+fn render_rows(rows: &[String], byte_cap: usize) -> Option<String> {
     let mut text = String::from(HEADER);
     let mut emitted = 0usize;
     let total_rows = rows.len();
@@ -212,4 +282,168 @@ fn format_target(symbol: &ExtractedSymbol, target_path: &str, current_path: &str
     };
     let loc = crate::locations::display(target_path, symbol.range.start_line, Some(current_path));
     format!("{qualified} ({loc})")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::TreeSitterExtractor;
+
+    #[test]
+    fn outside_callees_filters_ubiquitous_primitives_and_ranks_specific_domain_callees_first() {
+        let temp = tempfile::tempdir().unwrap();
+        let root_dir = temp.path().canonicalize().unwrap();
+        let _pin = crate::config::pin_test_config(crate::config::ResolvedConfig::default());
+
+        let mut workspace: Vec<(String, String)> = vec![
+            (
+                "Cargo.toml".into(),
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".into(),
+            ),
+            (
+                "src/a_framework.rs".into(),
+                concat!(
+                    "pub struct Framework;\n",
+                    "impl Framework {\n",
+                    "    pub fn read(&self) {}\n",
+                    "    pub fn update(&self) {}\n",
+                    "}\n",
+                    "pub fn ui_div() {}\n",
+                )
+                .into(),
+            ),
+            (
+                "src/a_helper.rs".into(),
+                "pub struct Workspace;\nimpl Workspace {\n    pub fn refresh(&self) {}\n}\n".into(),
+            ),
+            (
+                "src/z_diff_stat.rs".into(),
+                "pub struct DiffStat;\nimpl DiffStat {\n    pub fn new() -> Self { Self }\n}\n"
+                    .into(),
+            ),
+            (
+                "src/z_git_store.rs".into(),
+                concat!(
+                    "pub struct GitStore;\n",
+                    "impl GitStore {\n",
+                    "    pub fn open_diff_since(&self) {}\n",
+                    "    pub fn stage_patch(&self) {}\n",
+                    "    pub fn compute_base(&self) {}\n",
+                    "}\n",
+                )
+                .into(),
+            ),
+            (
+                "src/caller.rs".into(),
+                concat!(
+                    "use crate::a_framework::{Framework, ui_div};\n",
+                    "use crate::a_helper::Workspace;\n",
+                    "use crate::z_diff_stat::DiffStat;\n",
+                    "use crate::z_git_store::GitStore;\n",
+                    "\n",
+                    "pub fn domain_flow(fw: &Framework, ws: &Workspace, store: &GitStore) {\n",
+                    "    fw.read();\n",
+                    "    fw.update();\n",
+                    "    ui_div();\n",
+                    "    ws.refresh();\n",
+                    "    let _ = DiffStat::new();\n",
+                    "    store.open_diff_since();\n",
+                    "    store.stage_patch();\n",
+                    "    store.compute_base();\n",
+                    "}\n",
+                    "\n",
+                    "pub fn framework_only(fw: &Framework) {\n",
+                    "    fw.read();\n",
+                    "    fw.update();\n",
+                    "    ui_div();\n",
+                    "}\n",
+                )
+                .into(),
+            ),
+        ];
+        let mut lib_mods = String::from(
+            "pub mod a_framework;\npub mod a_helper;\npub mod caller;\npub mod z_diff_stat;\npub mod z_git_store;\n",
+        );
+        for idx in 0..55 {
+            let mod_name = format!("consumer_{idx:02}");
+            lib_mods.push_str(&format!("pub mod {mod_name};\n"));
+            let extra = if idx < 15 {
+                "use crate::a_helper::Workspace;\npub fn sync(ws: &Workspace) { ws.refresh(); }\n"
+            } else {
+                ""
+            };
+            workspace.push((
+                format!("src/{mod_name}.rs"),
+                format!(
+                    concat!(
+                        "use crate::a_framework::{{Framework, ui_div}};\n",
+                        "{extra}",
+                        "struct LocalBox;\n",
+                        "impl LocalBox {{ fn new() -> Self {{ Self }} }}\n",
+                        "pub fn run(fw: &Framework) {{\n",
+                        "    fw.read();\n",
+                        "    fw.update();\n",
+                        "    ui_div();\n",
+                        "    let _ = LocalBox::new();\n",
+                        "}}\n",
+                    ),
+                    extra = extra
+                ),
+            ));
+        }
+        workspace.push(("src/lib.rs".into(), lib_mods));
+
+        let extractor = TreeSitterExtractor::new();
+        let mut files_and_edges = Vec::new();
+        for (rel, content) in &workspace {
+            let full = root_dir.join(rel);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(&full, content).unwrap();
+            if rel.ends_with(".rs") {
+                files_and_edges.push((
+                    extractor.extract_for_index(content, rel).unwrap().0,
+                    Vec::new(),
+                ));
+            }
+        }
+        let snapshot = crate::index::PublishedIndexSnapshot::from_files_and_edges(files_and_edges);
+        let source_files = snapshot.codemap();
+        let filter = crate::callers::test_code::TestCodeFilter::from_config(&root_dir);
+        let resolver = crate::callers::resolution::SourceResolver::with_lookup(
+            &source_files,
+            &root_dir,
+            snapshot.call_lookup(),
+        )
+        .with_implementations(snapshot.implementations());
+
+        let computed = trailer_in_context(
+            "src/caller.rs",
+            (1, 23),
+            TRAILER_BYTE_CAP,
+            &root_dir,
+            &filter,
+            &snapshot,
+            &source_files,
+            &resolver,
+        )
+        .expect("domain_flow should produce an outside_callees trailer");
+        let text = computed.text;
+
+        // Ubiquitous framework primitives (>=40 files and >=3% of Rust files) are suppressed,
+        // and a function calling only ubiquitous primitives emits no row at all.
+        assert!(!text.contains("Framework::read"), "{text}");
+        assert!(!text.contains("Framework::update"), "{text}");
+        assert!(!text.contains("ui_div"), "{text}");
+        assert!(!text.contains("framework_only"), "{text}");
+
+        // Generic method name (`new`) on a rare owner (`DiffStat`) survives and rare domain
+        // callees in `z_*` outrank higher-fan-in `a_helper::Workspace::refresh`.
+        assert!(text.contains("domain_flow L6:"), "{text}");
+        assert!(text.contains("DiffStat::new"), "{text}");
+        assert!(text.contains("GitStore::open_diff_since"), "{text}");
+        assert!(text.contains("GitStore::stage_patch"), "{text}");
+        assert!(text.contains("GitStore::compute_base"), "{text}");
+        assert!(text.contains("+1 more"), "{text}");
+        assert!(!text.contains("Workspace::refresh"), "{text}");
+    }
 }

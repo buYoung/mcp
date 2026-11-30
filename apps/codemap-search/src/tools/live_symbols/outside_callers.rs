@@ -25,13 +25,17 @@ const TIME_LIMIT_REASON: &str =
     "the lookup reached its time limit before finding any; more may exist (view=relations)";
 pub(crate) const HEADER: &str = "[Callers from outside this window (static analysis, approximate)]";
 
-/// The trailer for a read window, within `byte_cap` bytes and never above [`TRAILER_BYTE_CAP`].
-/// Nothing is looked up when the space cannot hold a header and one function line.
-pub(super) fn trailer(
+/// The trailer for a read window, within `byte_cap` bytes and never above [`TRAILER_BYTE_CAP`],
+/// reusing a shared warm `SourceResolver`, snapshot, Cargo crate graph, and test filter across
+/// trailers and multi-range reads when supplied. Returns a [`super::ComputedTrailer`] so
+/// fair-share budget shrinking only re-formats the already-computed rows without repeating the
+/// caller lookup.
+pub(super) fn compute_with_resolver(
     engine: &EngineSupervisor,
     output: &LiveOutput,
     byte_cap: usize,
-) -> Option<String> {
+    shared: Option<&super::SharedTrailerContext<'_, '_>>,
+) -> Option<super::ComputedTrailer> {
     let byte_cap = byte_cap.min(TRAILER_BYTE_CAP);
     // Room for the closing omission line is kept whenever a function line is added.
     let reserve = omission_line(FUNCTION_LOOKUP_LIMIT).len();
@@ -42,8 +46,22 @@ pub(super) fn trailer(
         return None;
     };
     let (start, end) = anchor.start_line.zip(anchor.end_line)?;
-    let root = crate::workspace::root_dir().ok()?;
     let path = anchor.file_path.as_str();
+    if let Some(ctx) = shared {
+        return trailer_in_context(
+            engine,
+            path,
+            (start, end),
+            byte_cap,
+            ctx.root,
+            ctx.filter,
+            ctx.snapshot,
+            ctx.files,
+            ctx.resolver,
+            Some(ctx.rust_crates),
+        );
+    }
+    let root = crate::workspace::root_dir().ok()?;
     let source_path = root.join(path);
     // Files the index never parses for declarations have no callers to report.
     if crate::lang::spec_for_path(&source_path).is_none()
@@ -52,16 +70,59 @@ pub(super) fn trailer(
         return None;
     }
     if let Some(reason) = index_state_reason(engine) {
-        return Some(unavailable_line(reason));
+        return Some(super::ComputedTrailer::fixed(unavailable_line(reason)));
     }
     let filter = crate::callers::test_code::TestCodeFilter::from_config(&root);
+    let snapshot = engine.published_snapshot();
+    let source_files = snapshot.codemap();
+    let resolver = crate::callers::resolution::SourceResolver::with_lookup(
+        &source_files,
+        &root,
+        snapshot.call_lookup(),
+    )
+    .with_implementations(snapshot.implementations());
+    trailer_in_context(
+        engine,
+        path,
+        (start, end),
+        byte_cap,
+        &root,
+        &filter,
+        &snapshot,
+        &source_files,
+        &resolver,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trailer_in_context<'a>(
+    engine: &EngineSupervisor,
+    path: &str,
+    (start, end): (usize, usize),
+    byte_cap: usize,
+    root: &Path,
+    filter: &crate::callers::test_code::TestCodeFilter,
+    snapshot: &crate::index::PublishedIndexSnapshot,
+    source_files: &'a [std::sync::Arc<ExtractedFile>],
+    resolver: &crate::callers::resolution::SourceResolver<'a>,
+    shared_crates: Option<&std::cell::OnceCell<crate::callers::RustCrateGraph>>,
+) -> Option<super::ComputedTrailer> {
+    let source_path = root.join(path);
+    // Files the index never parses for declarations have no callers to report.
+    if crate::lang::spec_for_path(&source_path).is_none()
+        || !crate::workspace::walk_root_is_visible(&source_path, true)
+    {
+        return None;
+    }
+    if let Some(reason) = index_state_reason(engine) {
+        return Some(super::ComputedTrailer::fixed(unavailable_line(reason)));
+    }
     if filter.is_file_excluded(path)
         || crate::workspace::source_encoding_exclusion(&source_path).is_some()
     {
         return None;
     }
-    let snapshot = engine.published_snapshot();
-    let source_files = snapshot.codemap();
     let call_lookup = snapshot.call_lookup();
     let indexed = call_lookup
         .file_index(path)
@@ -72,7 +133,7 @@ pub(super) fn trailer(
     if let Some(reason) =
         super::diagnostics::unavailable_reason(indexed, &source_path, snapshot.flows().digest(path))
     {
-        return Some(unavailable_line(&reason));
+        return Some(super::ComputedTrailer::fixed(unavailable_line(&reason)));
     }
     let file = indexed?;
     let functions: Vec<_> = file
@@ -89,10 +150,21 @@ pub(super) fn trailer(
     if functions.is_empty() {
         return None;
     }
+    let owned_crates;
+    let rust_crates = if path.ends_with(".rs") {
+        match shared_crates {
+            Some(cell) => {
+                Some(cell.get_or_init(|| crate::callers::RustCrateGraph::build(root, source_files)))
+            }
+            None => {
+                owned_crates = crate::callers::RustCrateGraph::build(root, source_files);
+                Some(&owned_crates)
+            }
+        }
+    } else {
+        None
+    };
     let started = Instant::now();
-    let resolver =
-        crate::callers::resolution::SourceResolver::with_lookup(&source_files, &root, call_lookup)
-            .with_implementations(snapshot.implementations());
     // Calls reach a C/C++ prototype's definition, so its callers are those of the definition.
     let targets: Vec<Target<'_>> = functions
         .iter()
@@ -120,15 +192,21 @@ pub(super) fn trailer(
     let indexed_mtime = |path: &str| snapshot.source_mtime(path);
     let annotations = lookup_callers(
         &requests,
-        &source_files,
-        &root,
-        &resolver,
+        source_files,
+        root,
+        resolver,
         &indexed_mtime,
         engine.keeps_index_current(),
         snapshot.call_lookup(),
+        rust_crates,
         started,
     )?;
-    trailer_text(path, (start, end), &targets, &annotations, byte_cap)
+    let rows = format_target_rows(path, (start, end), &targets, &annotations);
+    let is_partial = annotations.is_partial();
+    let text = render_rows(&rows, is_partial, byte_cap)?;
+    Some(super::ComputedTrailer::resizable(text, move |cap| {
+        render_rows(&rows, is_partial, cap)
+    }))
 }
 
 /// A function in the window and the symbol whose callers are listed for it: itself, or the
@@ -171,6 +249,7 @@ fn lookup_callers(
     indexed_mtime: &dyn Fn(&str) -> Option<u64>,
     is_index_current: bool,
     call_lookup: &crate::callers::CallLookup,
+    rust_crates: Option<&crate::callers::RustCrateGraph>,
     started: Instant,
 ) -> Option<DetailAnnotations> {
     crate::callers::annotate_live_callers(
@@ -183,32 +262,33 @@ fn lookup_callers(
             indexed_mtime,
             is_index_current,
             call_lookup,
+            rust_crates,
             deadline: started + TRAILER_TIME_BUDGET,
         },
     )
 }
 
-/// The trailer for `functions` of `path` overlapping lines `start..=end`, within `byte_cap`;
-/// `None` when none of them is called from outside those lines, and a notice instead when the
-/// lookup stopped at its time limit before finding any.
+#[cfg(test)]
 fn trailer_text(
     path: &str,
-    (start, end): (usize, usize),
+    window: (usize, usize),
     functions: &[Target<'_>],
     annotations: &DetailAnnotations,
     byte_cap: usize,
 ) -> Option<String> {
-    // Room for the closing omission line is kept whenever a function line is added. A stopped
-    // lookup also keeps room for saying so; complete trailers keep their whole budget.
-    let reserve = omission_line(FUNCTION_LOOKUP_LIMIT).len()
-        + if annotations.is_partial() {
-            PARTIAL_LINE.len()
-        } else {
-            0
-        };
+    let rows = format_target_rows(path, window, functions, annotations);
+    render_rows(&rows, annotations.is_partial(), byte_cap)
+}
+
+/// Per-function formatted caller lines for `functions` overlapping `(start, end)`.
+fn format_target_rows(
+    path: &str,
+    (start, end): (usize, usize),
+    functions: &[Target<'_>],
+    annotations: &DetailAnnotations,
+) -> Vec<String> {
     let is_outside = |site: &&CallerSite| site.path != path || site.line < start || end < site.line;
-    let mut text = String::from(HEADER);
-    let mut omitted_functions = 0;
+    let mut rows = Vec::new();
     for function in functions {
         let symbol = function.symbol;
         let Some((callers, unconfirmed)) = annotations.caller_sites(
@@ -304,21 +384,31 @@ fn trailer_text(
                 groups.len() - CALLERS_PER_FUNCTION
             ));
         }
+        rows.push(line);
+    }
+    rows
+}
+
+fn render_rows(rows: &[String], is_partial: bool, byte_cap: usize) -> Option<String> {
+    let reserve = omission_line(FUNCTION_LOOKUP_LIMIT).len()
+        + if is_partial { PARTIAL_LINE.len() } else { 0 };
+    let mut text = String::from(HEADER);
+    let mut omitted_functions = 0;
+    for line in rows {
         if omitted_functions > 0 || text.len() + line.len() + reserve > byte_cap {
             omitted_functions += 1;
             continue;
         }
-        text.push_str(&line);
+        text.push_str(line);
     }
     if text.len() == HEADER.len() {
         // A lookup cut short before it found anyone must not read as "no outside callers".
-        return (annotations.is_partial() && omitted_functions == 0)
-            .then(|| unavailable_line(TIME_LIMIT_REASON));
+        return (is_partial && omitted_functions == 0).then(|| unavailable_line(TIME_LIMIT_REASON));
     }
     if omitted_functions > 0 {
         text.push_str(&omission_line(omitted_functions));
     }
-    if annotations.is_partial() {
+    if is_partial {
         text.push_str(PARTIAL_LINE);
     }
     Some(text)
@@ -416,6 +506,7 @@ mod tests {
                 &no_stamp,
                 false,
                 &call_lookup,
+                None,
                 started,
             )
             .unwrap()
@@ -459,5 +550,139 @@ mod tests {
         let capped = |annotations| trailer_text(path, (1, 1), &targets, annotations, cap);
         assert_eq!(capped(&complete), Some(listed));
         assert_eq!(capped(&cut_short), None);
+    }
+
+    #[test]
+    fn rust_crate_pruning_and_masked_extraction_reuse_keep_live_callers_fast_and_accurate() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let write = |rel: &str, body: &str| {
+            let full = root.join(rel);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, body).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/core\", \"crates/consumer\", \"crates/unrelated\"]\n[workspace.dependencies]\ncore_pkg = { path = \"crates/core\" }\n",
+        );
+        write(
+            "crates/core/Cargo.toml",
+            "[package]\nname = \"core_pkg\"\nversion = \"0.1.0\"\n",
+        );
+        write(
+            "crates/consumer/Cargo.toml",
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n[dependencies]\ncore_pkg = { workspace = true }\n",
+        );
+        write(
+            "crates/unrelated/Cargo.toml",
+            "[package]\nname = \"unrelated\"\nversion = \"0.1.0\"\n",
+        );
+        let core_src = concat!(
+            "pub fn pub_entry() { internal_helper(); }\n",
+            "pub(crate) fn internal_helper() {}\n",
+            "#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn t() { pub_entry(); internal_helper(); }\n}\n",
+        );
+        let consumer_src = "pub fn use_core() { core_pkg::pub_entry(); }\n";
+        let unrelated_src = "fn pub_entry() {}\nfn internal_helper() {}\npub fn decoy() { pub_entry(); internal_helper(); }\n";
+        write("crates/core/src/lib.rs", core_src);
+        write("crates/consumer/src/lib.rs", consumer_src);
+        write("crates/unrelated/src/lib.rs", unrelated_src);
+
+        let extractor = TreeSitterExtractor::new();
+        let files = [
+            std::sync::Arc::new(
+                extractor
+                    .extract_for_index(core_src, "crates/core/src/lib.rs")
+                    .unwrap()
+                    .0,
+            ),
+            std::sync::Arc::new(
+                extractor
+                    .extract_for_index(consumer_src, "crates/consumer/src/lib.rs")
+                    .unwrap()
+                    .0,
+            ),
+            std::sync::Arc::new(
+                extractor
+                    .extract_for_index(unrelated_src, "crates/unrelated/src/lib.rs")
+                    .unwrap()
+                    .0,
+            ),
+        ];
+        let call_lookup = crate::callers::CallLookup::build(&files);
+        let rust_crates = crate::callers::RustCrateGraph::build(root, &files);
+        assert!(rust_crates.can_file_reach("crates/consumer/src/lib.rs", "crates/core/src/lib.rs"));
+        assert!(
+            !rust_crates.can_file_reach("crates/unrelated/src/lib.rs", "crates/core/src/lib.rs")
+        );
+        assert!(!rust_crates.same_crate("crates/consumer/src/lib.rs", "crates/core/src/lib.rs"));
+
+        let resolver =
+            crate::callers::resolution::SourceResolver::with_lookup(&files, root, &call_lookup);
+        let pub_sym = files[0]
+            .symbols
+            .iter()
+            .find(|s| s.name == "pub_entry")
+            .unwrap();
+        let crate_sym = files[0]
+            .symbols
+            .iter()
+            .find(|s| s.name == "internal_helper")
+            .unwrap();
+        assert!(!resolver.is_rust_crate_local_symbol("crates/core/src/lib.rs", pub_sym));
+        assert!(resolver.is_rust_crate_local_symbol("crates/core/src/lib.rs", crate_sym));
+
+        let requests = [
+            AnnotationRequest {
+                file_path: "crates/core/src/lib.rs",
+                symbols: std::slice::from_ref(pub_sym),
+                is_fallback: false,
+            },
+            AnnotationRequest {
+                file_path: "crates/core/src/lib.rs",
+                symbols: std::slice::from_ref(crate_sym),
+                is_fallback: false,
+            },
+        ];
+        let no_stamp = |_: &str| -> Option<u64> { None };
+        let annotations = lookup_callers(
+            &requests,
+            &files,
+            root,
+            &resolver,
+            &no_stamp,
+            true,
+            &call_lookup,
+            Some(&rust_crates),
+            Instant::now(),
+        )
+        .unwrap();
+        assert!(!annotations.is_partial());
+        let (pub_callers, _) = annotations
+            .caller_sites(
+                "crates/core/src/lib.rs",
+                pub_sym.range.start_line,
+                pub_sym.range.start_col,
+            )
+            .unwrap();
+        assert!(pub_callers
+            .iter()
+            .any(|s| s.path == "crates/consumer/src/lib.rs"));
+        assert!(!pub_callers
+            .iter()
+            .any(|s| s.path == "crates/unrelated/src/lib.rs"));
+        let (crate_callers, _) = annotations
+            .caller_sites(
+                "crates/core/src/lib.rs",
+                crate_sym.range.start_line,
+                crate_sym.range.start_col,
+            )
+            .unwrap();
+        assert!(crate_callers
+            .iter()
+            .any(|s| s.path == "crates/core/src/lib.rs" && s.line == 1));
+        assert!(!crate_callers
+            .iter()
+            .any(|s| s.path == "crates/unrelated/src/lib.rs"));
     }
 }

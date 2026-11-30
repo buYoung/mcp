@@ -132,6 +132,76 @@ fn tail_omission_note(omitted_count: usize) -> String {
     format!("{omitted_count} files omitted; narrow the query.\n")
 }
 
+/// True when the query explicitly asks for tests, specs, or benchmarks.
+fn query_requests_tests(query: &crate::parser::QueryTokens) -> bool {
+    let is_test_term = |term: &str| {
+        matches!(
+            term,
+            "test"
+                | "tests"
+                | "testing"
+                | "spec"
+                | "specs"
+                | "bench"
+                | "benches"
+                | "benchmark"
+                | "benchmarks"
+                | "pytest"
+                | "unittest"
+        )
+    };
+    query.tokens().iter().any(|token| is_test_term(token))
+        || query.raw_words().iter().any(|word| is_test_term(word))
+}
+
+fn is_phrase_match_in_excluded_test(
+    phrase_match: &crate::index::PhraseMatch,
+    filter: &crate::callers::test_code::TestCodeFilter,
+    root: &std::path::Path,
+    snapshot_files: &[std::sync::Arc<crate::parser::ExtractedFile>],
+) -> bool {
+    let rel_path = std::path::Path::new(&phrase_match.file_path)
+        .strip_prefix(root)
+        .ok()
+        .and_then(std::path::Path::to_str)
+        .unwrap_or(phrase_match.file_path.as_str());
+    let filter_path = if std::path::Path::new(&phrase_match.file_path).is_absolute() {
+        phrase_match.file_path.as_str()
+    } else {
+        rel_path
+    };
+    if filter.is_file_excluded(rel_path) {
+        return true;
+    }
+    let (start_line, end_line) = match &phrase_match.anchor {
+        crate::index::PhraseAnchor::Docstring {
+            start_line,
+            end_line,
+            ..
+        } => (*start_line, *end_line),
+        crate::index::PhraseAnchor::Literal { line } => (*line, *line),
+    };
+    let probe = crate::parser::CodeRange {
+        start_line,
+        start_col: 1,
+        end_line,
+        end_col: 1,
+    };
+    if filter.is_excluded(filter_path, &probe) {
+        return true;
+    }
+    snapshot_files
+        .iter()
+        .find(|file| file.file_path == phrase_match.file_path || file.file_path == rel_path)
+        .is_some_and(|file| {
+            file.symbols.iter().any(|symbol| {
+                symbol.range.start_line <= start_line
+                    && end_line <= symbol.range.end_line_inclusive()
+                    && filter.is_excluded(filter_path, &symbol.range)
+            })
+        })
+}
+
 /// Files outside the ranked results that state a query phrase in one docstring or literal.
 /// Rows use only tail rows and bytes the finished output left unused, so ranked evidence,
 /// relations and source spans stay exactly as planned.
@@ -755,6 +825,7 @@ pub(crate) struct DetailState {
     workspace_scope: Option<String>,
     caller_context_enabled: bool,
     should_include_events: bool,
+    should_filter_test_code: bool,
     is_warming: bool,
     is_dead: bool,
     has_refresh_error: bool,
@@ -945,11 +1016,22 @@ pub(crate) fn prepare_detail(
         )
         .map_err(|e| (-32603, format!("Search error: {}", e)))?;
     let candidates_elapsed = search_started.elapsed();
+    let query_tokens = crate::parser::QueryTokens::parse(query);
+    let should_filter_test_code =
+        !crate::config::get().should_include_test_code && !query_requests_tests(&query_tokens);
     if let Some(scope) = workspace_scope {
         results.retain(|result| monorepo::result_is_under_scope(result, scope));
         results.truncate(DEFAULT_SEARCH_LIMIT);
         phrase_matches
             .retain(|phrase_match| monorepo::path_is_under_scope(&phrase_match.file_path, scope));
+    }
+    if should_filter_test_code && !phrase_matches.is_empty() {
+        let root = crate::workspace::root_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let filter = crate::callers::test_code::TestCodeFilter::from_config(&root);
+        let snapshot_files = published_snapshot.codemap();
+        phrase_matches.retain(|phrase_match| {
+            !is_phrase_match_in_excluded_test(phrase_match, &filter, &root, &snapshot_files)
+        });
     }
 
     let mut text = String::new();
@@ -1037,7 +1119,6 @@ pub(crate) fn prepare_detail(
     let detail_result_count;
     let rendered_detail_count;
     let detail_caller_annotations;
-    let detail_query_tokens;
     {
         // Detail view: enclosing code scopes for the pinpointed files,
         // bounded by config caps so a few large or fallback-matched files
@@ -1098,7 +1179,6 @@ pub(crate) fn prepare_detail(
         // words for exact NAME equality; Tier-2 uses the same sub-token set
         // ranking consumes, so rendering and ranking interpret punctuation
         // and identifier boundaries identically.
-        let query_tokens = crate::parser::QueryTokens::parse(query);
         let anchor_maps_enabled = !(query.split_whitespace().count() == 1
             && results.iter().any(|result| {
                 result
@@ -1373,13 +1453,12 @@ pub(crate) fn prepare_detail(
         }
         rendered_detail_count = detail_files_rendered;
         detail_caller_annotations = caller_annotations;
-        detail_query_tokens = query_tokens;
     }
     Ok(Prepared::Detail(Box::new(DetailState {
         text,
         files: grouped_files,
         caller_annotations: detail_caller_annotations,
-        query_tokens: detail_query_tokens,
+        query_tokens,
         results,
         detail_indices,
         remaining_indices,
@@ -1391,6 +1470,7 @@ pub(crate) fn prepare_detail(
         workspace_scope: workspace_scope.map(ToString::to_string),
         caller_context_enabled,
         should_include_events,
+        should_filter_test_code,
         is_warming,
         is_dead: ctx.engine.is_dead(),
         has_refresh_error: ctx.engine.last_error().is_some(),
@@ -1614,6 +1694,7 @@ fn finish_detail(
         workspace_scope,
         caller_context_enabled,
         should_include_events,
+        should_filter_test_code,
         is_warming,
         is_dead,
         has_refresh_error,
@@ -1771,6 +1852,7 @@ fn finish_detail(
             grouped::RelationOptions {
                 should_include_calls: caller_context_enabled,
                 should_include_events,
+                should_filter_test_code,
                 byte_cap: if !call_candidate_text.is_empty() {
                     byte_cap.saturating_sub(4096)
                 } else {
@@ -1808,6 +1890,7 @@ fn finish_detail(
                 grouped::RelationOptions {
                     should_include_calls: caller_context_enabled,
                     should_include_events,
+                    should_filter_test_code,
                     byte_cap,
                 },
                 &mut display.clone(),
@@ -2129,6 +2212,7 @@ mod tests {
                 grouped::RelationOptions {
                     should_include_calls: false,
                     should_include_events: false,
+                    should_filter_test_code: false,
                     byte_cap: relation_cap,
                 },
                 &mut display::DisplayContext::default(),
@@ -2194,5 +2278,145 @@ mod tests {
                 assert!(text[span.clone()].contains("read literal.rs offset 1 limit 2 to restore"));
             }
         }
+    }
+
+    #[test]
+    fn inline_cfg_test_blocks_are_excluded_from_search_unless_requested() {
+        let temp = tempfile::tempdir().unwrap();
+        let root_dir = temp.path().canonicalize().unwrap();
+        let files = [
+            (
+                ".codemap/config.toml",
+                "[update]\nconfig_auto_update = false\n[output.context.exclude]\nshould_include_test_code = false\n",
+            ),
+            (
+                "crates/git/src/repository.rs",
+                concat!(
+                    "/// Computes the base branch diff for a repository.\n",
+                    "pub fn compute_branch_diff_base() -> &'static str {\n",
+                    "    \"branch_base_impl\"\n",
+                    "}\n",
+                    "\n",
+                    "#[cfg(test)]\n",
+                    "mod tests {\n",
+                    "    #[test]\n",
+                    "    fn test_merge_base_worktree_diff_with_branch_named_after_a_path() {\n",
+                    "        let _ = \"branch diff gutter base\";\n",
+                    "        let _ = super::compute_branch_diff_base();\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "crates/unrelated/src/worker.rs",
+                concat!(
+                    "pub fn refresh_cache() {}\n",
+                    "\n",
+                    "#[cfg(test)]\n",
+                    "mod tests {\n",
+                    "    #[test]\n",
+                    "    fn verify_branch_diff_gutter_base_fixture() {\n",
+                    "        let _ = \"branch diff gutter base\";\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "crates/editor/src/gutter.rs",
+                concat!(
+                    "pub fn render_gutter() -> &'static str {\n",
+                    "    compute_branch_diff_base()\n",
+                    "}\n",
+                    "\n",
+                    "#[cfg(test)]\n",
+                    "mod tests {\n",
+                    "    #[test]\n",
+                    "    fn exercise_gutter_inline_only() {\n",
+                    "        let _ = compute_branch_diff_base();\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+        ];
+        for (rel, content) in files {
+            let full = root_dir.join(rel);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(&full, content).unwrap();
+        }
+        let root_cfg = crate::config::RootConfig::load(
+            &root_dir,
+            crate::config::FilesystemPermissions::default(),
+        );
+        let _root_scope = root_cfg.bind();
+        let index_dir = root_dir.join(".codemap/index");
+        let engine = crate::index::TantivySearchEngine::new(&index_dir.to_string_lossy()).unwrap();
+        let searcher = engine.searcher_handle();
+        let indexer = crate::index::spawn_indexer(engine);
+        let supervisor = crate::index::EngineSupervisor::new(
+            searcher,
+            None,
+            None,
+            indexer,
+            std::sync::Arc::new(crate::index::WatcherStatus::default()),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while supervisor.is_warming() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "test indexer timed out warming up"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let run_query = |query: &str| -> String {
+            let args = serde_json::json!({
+                "query": query,
+            });
+            run(&ToolContext {
+                engine: &supervisor,
+                arguments: &args,
+            })
+            .unwrap()
+        };
+
+        // Default config (`should_include_test_code = false`): production hits keep only
+        // production symbols/snippets/callers, and inline-test-only files do not surface.
+        let prod_out = run_query("branch diff gutter base");
+        assert!(prod_out.contains("repository.rs"), "{prod_out}");
+        assert!(prod_out.contains("compute_branch_diff_base"), "{prod_out}");
+        assert!(
+            !prod_out.contains("test_merge_base_worktree_diff_with_branch_named_after_a_path"),
+            "{prod_out}"
+        );
+        assert!(!prod_out.contains("worker.rs"), "{prod_out}");
+        assert!(
+            !prod_out.contains("verify_branch_diff_gutter_base_fixture"),
+            "{prod_out}"
+        );
+        assert!(
+            !prod_out.contains("exercise_gutter_inline_only"),
+            "{prod_out}"
+        );
+
+        // Explicit test query preserves inline `#[cfg(test)]` symbols cleanly.
+        let explicit_test_out =
+            run_query("test_merge_base_worktree_diff_with_branch_named_after_a_path");
+        assert!(
+            explicit_test_out
+                .contains("test_merge_base_worktree_diff_with_branch_named_after_a_path"),
+            "{explicit_test_out}"
+        );
+
+        // Disabling test exclusion (`should_include_test_code = true`) includes inline test blocks.
+        let mut include_cfg = (*root_cfg.current()).clone();
+        include_cfg.should_include_test_code = true;
+        let _pin_include = crate::config::pin_test_config(include_cfg);
+        let included_out = run_query("branch diff gutter base");
+        assert!(included_out.contains("worker.rs"), "{included_out}");
+        assert!(
+            included_out.contains("test_merge_base_worktree_diff_with_branch_named_after_a_path")
+                || included_out.contains("verify_branch_diff_gutter_base_fixture"),
+            "{included_out}"
+        );
     }
 }

@@ -204,7 +204,7 @@ impl SourceResolver<'_> {
                 continue;
             };
             let cond = file_cond.and(rust_cfg::condition(node, &source.text, target_os));
-            if cond == Condition::True && rust_symbol_matches_node(node, source, symbol) {
+            if cond.is_resolvable() && rust_symbol_matches_node(node, source, symbol) {
                 scopes
                     .entry(sc)
                     .or_default()

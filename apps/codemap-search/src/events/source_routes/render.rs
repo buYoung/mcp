@@ -69,6 +69,18 @@ pub(crate) struct QueryState {
     pub output_endpoints: usize,
     candidates: BTreeSet<(u8, usize)>,
     shown: BTreeMap<usize, String>,
+    /// Diagnostics already reported in this response, keyed by `(path_or_empty, kind)`, so
+    /// `[Partial source analysis: ...]` cap notices appear at most once per response and
+    /// file-scoped diagnostics appear at most once per file.
+    reported_diagnostics: BTreeSet<(String, String)>,
+}
+
+fn diagnostic_key(path: &str, kind: &str) -> (String, String) {
+    if path.is_empty() || kind.ends_with("_cap") {
+        (String::new(), kind.to_string())
+    } else {
+        (path.to_string(), kind.to_string())
+    }
 }
 impl QueryState {
     pub fn allow_candidate(&mut self, kind: u8, index: usize) -> bool {
@@ -257,25 +269,33 @@ impl Snapshot {
             rendered += 1;
         }
         let mut diagnostics = BTreeSet::new();
+        let mut newly_reported = Vec::new();
         for (path, _, _) in anchors {
             if filter.is_file_excluded(path) {
                 continue;
             }
             if let Some(notices) = self.notices.get(path) {
-                diagnostics.extend(notices.iter().cloned());
+                for kind in notices {
+                    let key = diagnostic_key(path, kind);
+                    if !state.reported_diagnostics.contains(&key) {
+                        diagnostics.insert(kind.clone());
+                        newly_reported.push(key);
+                    }
+                }
             }
         }
-        if !output.is_empty() {
-            diagnostics.extend(self.notices.get("").into_iter().flatten().cloned());
-        } else {
-            diagnostics.extend(
-                self.notices
-                    .get("")
-                    .into_iter()
-                    .flatten()
-                    .filter(|kind| kind.ends_with("_cap"))
-                    .cloned(),
-            );
+        for kind in self
+            .notices
+            .get("")
+            .into_iter()
+            .flatten()
+            .filter(|kind| !output.is_empty() || kind.ends_with("_cap"))
+        {
+            let key = diagnostic_key("", kind);
+            if !state.reported_diagnostics.contains(&key) {
+                diagnostics.insert(kind.clone());
+                newly_reported.push(key);
+            }
         }
         let notice = if skipped + hidden + stale + proof_limited > 0 {
             format!("[Source routes omitted: {skipped} candidate/output limit, {hidden} excluded, {stale} changed/unavailable evidence, {proof_limited} incomplete evidence budget (128 files / 4194304 bytes).]\n")
@@ -306,8 +326,85 @@ impl Snapshot {
             note.push_str(".]\n");
             if output.len() + note.len() <= cap {
                 output.push_str(&note);
+                state.reported_diagnostics.extend(newly_reported);
             }
         }
         output
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_source_analysis_cap_notices_are_deduplicated_across_response() {
+        let root = tempfile::tempdir().unwrap();
+        let mut snapshot = Snapshot::default();
+        snapshot.notices.insert(
+            String::new(),
+            BTreeSet::from([
+                "snapshot_endpoint_cap".to_string(),
+                "total_fact_cap".to_string(),
+                "unresolved_call_record_cap".to_string(),
+            ]),
+        );
+        snapshot.notices.insert(
+            "src/source.rs".to_string(),
+            BTreeSet::from(["snapshot_syntax_node_cap".to_string()]),
+        );
+        snapshot.notices.insert(
+            "src/other.rs".to_string(),
+            BTreeSet::from([
+                "snapshot_syntax_node_cap".to_string(),
+                "parse_error".to_string(),
+            ]),
+        );
+        let sources = HashMap::new();
+        let mut state = QueryState::default();
+        let ctx = |file: &'static str| RenderContext {
+            scope: None,
+            root: root.path(),
+            current_file: Some(file),
+            sources: &sources,
+        };
+
+        let first = snapshot.render(
+            &[("src/source.rs".to_string(), 1, 10)],
+            1024,
+            &mut state,
+            ctx("src/source.rs"),
+        );
+        assert_eq!(
+            first,
+            "[Partial source analysis: snapshot_endpoint_cap, snapshot_syntax_node_cap, total_fact_cap, unresolved_call_record_cap.]\n"
+        );
+
+        // Subsequent sections of the same file in the same response must not repeat the cap notice.
+        let second = snapshot.render(
+            &[("src/source.rs".to_string(), 20, 30)],
+            1024,
+            &mut state,
+            ctx("src/source.rs"),
+        );
+        assert!(second.is_empty(), "{second:?}");
+
+        // Another file in the same response gets its own non-cap file diagnostic once, without
+        // repeating snapshot-wide `_cap` notices.
+        let other = snapshot.render(
+            &[("src/other.rs".to_string(), 1, 10)],
+            1024,
+            &mut state,
+            ctx("src/other.rs"),
+        );
+        assert_eq!(other, "[Partial source analysis: parse_error.]\n");
+
+        let other_repeat = snapshot.render(
+            &[("src/other.rs".to_string(), 20, 30)],
+            1024,
+            &mut state,
+            ctx("src/other.rs"),
+        );
+        assert!(other_repeat.is_empty(), "{other_repeat:?}");
     }
 }
