@@ -197,10 +197,10 @@ def cleanup_cbm_temporary(before: set[Path]) -> list[str]:
 PINNED_ARGUMENTS = {
     'codemap-search': {
         'initial_instructions': set(''.split()),
-        'search': set('caller_context debug event_key extension_hint include_events include_seen language_hint query'.split()),
-        'read': set('debug expand file_path include_events include_seen limit offset unresolved view'.split()),
+        'search': set('caller_context event_key extension_hint include_events include_seen language_hint query'.split()),
+        'read': set('expand file_path include_events include_seen limit offset unresolved view'.split()),
         'find': set('entry_type include_ignored max_depth path pattern pattern_type'.split()),
-        'grep': set('-A -B -C -i -n debug expand glob head_limit include_events include_ignored include_seen multiline offset output_mode path pattern type unresolved view'.split()),
+        'grep': set('-A -B -C -i -n expand glob head_limit include_events include_ignored include_seen multiline offset output_mode path pattern type unresolved view'.split()),
         'analyze': set('compare days filter language limit offset order sort target tool view'.split()),
     },
     'codegraph': {
@@ -657,7 +657,7 @@ def audit_index_paths(ident: str, state: dict, corpus: dict) -> dict:
         databases = [path for path in home.glob("*.db") if path.name not in {"_config.db", "activity.db"}]
         require(len(databases) == 1, "CBM 단일 project index 필요")
         def synthetic(value):
-            return value in {"<python-builtins>", "{}", ".codebase-memory/.semantic-input/git-context-v1",
+            return value in {"<python-builtins>", "<kotlin-builtins>", "{}", ".codebase-memory/.semantic-input/git-context-v1",
                              ".codebase-memory/.semantic-input/global-extension-config-v1",
                              ".codebase-memory/.semantic-input/project-extension-config-v1"} and not (source / value).exists()
         with sqlite3.connect(databases[0].as_uri() + "?mode=ro", uri=True) as connection:

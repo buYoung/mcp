@@ -37,7 +37,7 @@ def strings(value, location=""):
 
 
 def forbidden_words() -> tuple[str, ...]:
-    return (*settings.IDENTIFYING_PATH_WORDS, *routes.QUESTION_IDS, "smoke", "grafana")
+    return (*settings.IDENTIFYING_PATH_WORDS, *routes.QUESTION_IDS, "smoke", routes.TARGET_FORBIDDEN_WORD)
 
 
 def tool_snippet(tool: dict) -> str:
@@ -54,7 +54,8 @@ def tool_snippet(tool: dict) -> str:
 
 def product_text(inventory: dict) -> list[str]:
     """Only recorded native text/identifiers, never a blanket product-name exemption."""
-    values = [inventory.get("initialize", {}).get("instructions", "")]
+    instructions = inventory.get("initialize", {}).get("instructions", "")
+    values = [instructions, instructions.strip()]
     for tool in inventory.get("tools", []):
         values.extend(text for _, text in strings(tool))
         values.append(tool_snippet(tool))

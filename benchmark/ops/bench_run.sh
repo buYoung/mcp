@@ -5,13 +5,19 @@
 # resumed, and a campaign that was cut off is resumed with its unstarted slots (that last path has not been exercised).
 # Logs get a timestamp in the name, so nothing is overwritten. Start it with bench_detach.sh so that it keeps running
 # when the terminal session ends.
-# Usage: BENCH_CLIENT=<pi|codex> bench_run.sh <cache name> <tag> [model ...]   (default models: gpt-6.1-sol claude-opus-5-5)
+# Usage: BENCH_CLIENT=<pi|codex|claude> [BENCH_TARGET=grafana] bench_run.sh <cache name> <tag> [model ...]
 set -uo pipefail
 S=$(cd "$(dirname "$0")" && pwd)
 . "$S/bench_common.sh" "${1:-}" || exit 1
 cache=$1 tag=${2:?tag given to bench_ops.py inputs}
 shift 2
-[ $# -gt 0 ] || set -- gpt-6.1-sol claude-opus-5-5
+if [ $# -eq 0 ]; then
+  case "$BENCH_CLIENT" in
+    pi) set -- gpt-6.2-sol claude-opus-5-5 ;;
+    codex) set -- gpt-6.2-sol ;;
+    claude) set -- claude-opus-5-5 ;;
+  esac
+fi
 IN=$CODEMAP_BENCH_CACHE/operator-input
 cd "$BENCH_REPO" || exit 1
 stamp() { date +%Y%m%dT%H%M%S; }

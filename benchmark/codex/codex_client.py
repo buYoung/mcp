@@ -14,7 +14,7 @@ def executable() -> str:
 def capabilities() -> dict:
     binary = executable()
     version = command([binary, "--version"]).strip()
-    require(version == "codex-cli 0.164.0", "Codex pin mismatch")
+    require(version == "codex-cli 0.172.0", "Codex pin mismatch")
     help_text = command([binary, "exec", "--help"])
     flags = ("--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--json")
     require(all(flag in help_text for flag in flags), "Codex launch flags missing")

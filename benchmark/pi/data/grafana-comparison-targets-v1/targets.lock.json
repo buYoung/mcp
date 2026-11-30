@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "lock_id": "grafana-comparison-targets-v1",
-  "revision": 10,
+  "revision": 11,
   "status": "source_identities_frozen",
-  "frozen_at": "2026-11-15T00:00:00+00:00",
-  "target_release": "1.0.0",
+  "frozen_at": "2026-11-28T00:00:00+00:00",
+  "target_release": "1.1.0",
   "scope": "외부 비교 도구 5개의 프로젝트·구현·릴리스·소스 커밋·소스 아카이브를 고정한다. 실행 환경과 제품 평가 빌드는 별도 계약 대상이다.",
   "selection_policy": "2026-10-24 공식 GitHub release/tag와 npm/PyPI stable 배포를 대조했다. zvec-grep 0.2.2는 npm/tag 배포이며 GitHub Release는 없어 관련 필드를 null로 둔다. Graphify v1.0.0은 2026-04-05의 과거 release이고 PyPI에는 없으므로 현재 upstream latest/PyPI의 0.9.95를 선택한다. 준비 중 latest를 다시 해석하지 않는다.",
   "dataset": {
@@ -16,12 +16,32 @@
       "commit": "c0a598f5a49abf2014f67e806075d8ad267c9efb"
     }
   },
+  "datasets": {
+    "grafana": {
+      "id": "grafana-routes-v6",
+      "manifest_path": "../grafana-routes-v6/manifest.json",
+      "manifest_sha256": "33fdd791be316fd3912ea5b1a401763357fab73b5ec6078b5cb6fce8d597a2ed",
+      "source": {
+        "repository": "grafana/grafana",
+        "commit": "c0a598f5a49abf2014f67e806075d8ad267c9efb"
+      }
+    },
+    "zed": {
+      "id": "zed-routes-v1",
+      "manifest_path": "../../../data/zed-routes-v1/manifest.json",
+      "manifest_sha256": "633c7ee64db1a85be72b6b71ac9e00e4150e3ff117aa4c2c6aace1fa231b3a0c",
+      "source": {
+        "repository": "zed-industries/zed",
+        "commit": "985bbf42e684ef5b5a9312a6abf075aeafbaf5b9"
+      }
+    }
+  },
   "subject": {
     "id": "codemap-search",
-    "target_release": "1.0.0",
-    "version": "0.14.2",
-    "git_ref": "trial-bench-merge-compact-output",
-    "commit": "e727d20c6504948c823cf55398a2f68d45337f7c",
+    "target_release": "1.1.0",
+    "version": "1.1.0",
+    "git_ref": "codemap-v1.1.0",
+    "commit": "49bf5d5bd6eed02696c8d9e1ceb8309e101671bb",
     "source_and_binary_pin_status": "release_source_frozen_binary_at_preparation"
   },
   "required_comparison_ids": [
@@ -301,8 +321,8 @@
     "grader_runs": 0
   },
   "provenance_file": "provenance.json",
-  "revision_reason": "Serena 2.1.0을 비교 대상에서 제외한다(2026-11-15 사용자 결정). 사유: 색인이 너무 오래 걸린다. Grafana 전체의 Go·TypeScript LSP 색인이 1회에 약 34~70분 걸렸다. 남은 비교 도구 5개의 버전·소스와 toolchain 고정은 개정 9와 같다.",
-  "previous_lock_sha256": "cc1554c638123f4ada1a9222b3e5c2afdb05b5428f83158ae2bf60838c89087b",
+  "revision_reason": "pi npm 게시물 고정 및 loopback 행동 검증 완료: @buyong/pi-mcp-adapter@0.1.8, @buyong/pi-claude-bridge@0.14.9; private HOME/child-env API, 결과 메타, codemode 노출을 설치 tree에 결합. 실제 모델 실행 승인은 별도.",
+  "previous_lock_sha256": "950823752ae08c33342ec17a6aeb6d6512aa1e509c6ad0aa768403a5a2c6fcf0",
   "pi_toolchain": {
     "install_flags": [
       "ci",
@@ -310,47 +330,41 @@
       "--no-audit",
       "--no-fund"
     ],
-    "node_modules_sha256": "2c3d39f1fb7309d70853e017ecda0176aaeef40903af22b1b3d39a17415db8b2",
+    "node_modules_sha256": "8ffdd3229c6215abbce52e050b2d5fe1cf40aab75de7a90c06df77f87fef6cbb",
     "node_policy": "Host node: record canonical path, version and SHA256; verify on reuse.",
-    "npm_lock_sha256": "a2d7d8a814f02a55b1451a7ce94ba048825396259b2e5ee29476b2e873ba322a",
-    "package_sha256": "1b72008fa9a46b091607e4be84f35cfae29c5447e013ade7cb809538bedc4f42",
+    "npm_lock_sha256": "a47cba14d15df633edad96299d4d95a55bc43d0748b7f9f155efb87f7630f080",
+    "package_sha256": "8a83f1ac0bc783c471db789fb7dd0be33511d211b8e49c50656c6deaf35285f0",
     "packages": {
-      "agent_sdk": "@anthropic-ai/claude-agent-sdk@0.3.311",
-      "bridge": "@buyong/pi-claude-bridge@0.14.0",
-      "pi": "@earendil-works/pi-coding-agent@1.4.0",
-      "mcp_adapter": "@buyong/pi-mcp-adapter@0.1.2"
+      "agent_sdk": "@anthropic-ai/claude-agent-sdk@0.3.332",
+      "bridge": "@buyong/pi-claude-bridge@0.14.9",
+      "pi": "@earendil-works/pi-coding-agent@1.7.0",
+      "mcp_adapter": "@buyong/pi-mcp-adapter@0.1.8"
     },
     "platform": "darwin-arm64",
     "versions": {
-      "agent_sdk": "0.3.311",
-      "bridge": "0.14.0",
-      "claude_code": "2.1.311",
-      "pi": "1.4.0",
-      "mcp_adapter": "0.1.2"
+      "agent_sdk": "0.3.332",
+      "bridge": "0.14.9",
+      "claude_code": "2.1.332",
+      "pi": "1.7.0",
+      "mcp_adapter": "0.1.8"
     },
     "publications": {
       "bridge": {
         "name": "@buyong/pi-claude-bridge",
-        "version": "0.14.0",
-        "integrity": "sha512-XuzxtcGuFryj9Kttx2+jvQ5Sr4xJOgR02kYzATi1Gwr/Z9Tzsb2fL5W1J4ZjNAndJrzJKbZklCcXpM70R3bTVA=="
+        "version": "0.14.9",
+        "integrity": "sha512-/iC+2IpGU/kRoNDVqGA2csbCl8u6L3ipO1Hb/Ygznf73b+D8XdZm3946urWc9oDs2T4Ltc9chaluOuWgGu88Dg=="
       },
       "mcp_adapter": {
         "name": "@buyong/pi-mcp-adapter",
-        "version": "0.1.2",
-        "integrity": "sha512-FKWX00BZu0t0379PLagqTSosPOcC+ARyxzSbXoepfNmNBQZyxAXf3XA3uHvHiWgb+4zh2pBVkduI9rhOqo1JxA=="
+        "version": "0.1.8",
+        "integrity": "sha512-PtYL1XClNrXfl2ehUFIg7Wbt2m+3PCConjJi6V2tbNKeCPfaPPNDYIftamcE8ccpdr5V1U4/kTXc31f1rcDzdA=="
       }
     },
     "status": "published",
-    "validation_source": {
-      "branch": "refactor/pi-mcp-adapter-effect-v4",
-      "commit": "e051582b05b67596f3235c0f69fe5a41dfe81bf0",
-      "policy": "source tarballs are scratch-only validation inputs; never accepted by preparation",
-      "repository": "buYoung/pi-packages"
-    },
     "behavior_probe": {
-      "path": "/Volumes/Samsung_990_PRO/wsk14/bd619fa473af301f/behavior-probe/result.json",
-      "sha256": "2965ee15923aa2549277954ec9c7a99be847ed69e7b888e4ed6a0b81c883d989",
-      "node_modules_sha256": "2c3d39f1fb7309d70853e017ecda0176aaeef40903af22b1b3d39a17415db8b2"
+      "path": "/Volumes/Samsung_990_PRO/wsz11/8a63088f988ad56e/behavior-probe/result.json",
+      "sha256": "42b6e5ef2c645e6f23db1b732d74abbb1f8914cb2d3324a6e3e102448026b2bd",
+      "node_modules_sha256": "8ffdd3229c6215abbce52e050b2d5fe1cf40aab75de7a90c06df77f87fef6cbb"
     }
   },
   "excluded_comparisons": [

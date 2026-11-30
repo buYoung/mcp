@@ -37,7 +37,13 @@ def strings(value, location=""):
 
 
 def forbidden_words() -> tuple[str, ...]:
-    return (*settings.IDENTIFYING_PATH_WORDS, *routes.QUESTION_IDS, "smoke", "grafana")
+    return (*settings.IDENTIFYING_PATH_WORDS, *routes.QUESTION_IDS, "smoke", routes.TARGET_FORBIDDEN_WORD)
+
+
+def _word_matches(word: str, text: str) -> bool:
+    if word == routes.TARGET_FORBIDDEN_WORD and len(word) <= 3:
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text, re.IGNORECASE))
+    return word.lower() in text.lower()
 
 
 def server_summary(inventory: dict) -> str:
@@ -68,7 +74,7 @@ def path_violations(text: str, location: str) -> list[dict]:
         path = match.group().rstrip(",;:.)}")
         for component in path.split("/"):
             for word in forbidden_words():
-                if word.lower() in component.lower():
+                if _word_matches(word, component):
                     errors.append({"location": location, "kind": "absolute_path", "word": word, "path": path})
     return errors
 
@@ -92,7 +98,7 @@ def audit_text(value, *, inventory: dict | None = None, product_owned=False) -> 
             # pi renders parameter descriptions as TypeScript line comments in codemode declarations.
             text = text.replace("\n".join("// " + line for line in exempt.splitlines()), "[native]")
         for word in words:
-            if word.lower() in text.lower():
+            if _word_matches(word, text):
                 violations.append({"location": location, "kind": "harness_text", "word": word})
     return violations
 
@@ -519,7 +525,9 @@ def capture(folder: Path, state: dict, spec: dict, prompt: str, *, toolchain: di
             if not nested["passed"]:
                 violations.append({"kind": "codemode_nested_catalog", **nested})
         instructions = inventory.get("initialize", {}).get("instructions", "")
-        system = body.get("instructions", body.get("system", ""))
+        system = [body.get("instructions", body.get("system", "")),
+                  *[item for item in body.get("input", body.get("messages", []))
+                    if item.get("type") != "additional_tools" and item.get("role") in {"system", "developer"}]]
         if instructions.strip() and not any(instructions in text for _, text in strings(system)):
             violations.append({"kind": "missing_full_server_instructions"})
         if declared != expected:

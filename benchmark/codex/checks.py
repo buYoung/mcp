@@ -25,7 +25,7 @@ import datetime, json, os, signal, sys, time, uuid
 from pathlib import Path
 args = sys.argv[1:]
 if args == ['--version']:
-    print('codex-cli 0.164.0'); sys.exit(0)
+    print('codex-cli 0.172.0'); sys.exit(0)
 if args == ['exec', '--help']:
     print('--ignore-user-config --ignore-rules --skip-git-repo-check --json --output-schema'); sys.exit(0)
 if args == ['login', 'status']: sys.exit(0)
@@ -150,7 +150,7 @@ class BenchChecks(unittest.TestCase):
                 self.assertEqual(report["modes"][mode]["arms"][arm]["planned"], len(routes.QUESTION_IDS) * routes.REPETITIONS)
         models = {"solver": routes.solver_model(),
                   "grader": {"model": "fixture", "reasoning_effort": "high"}}
-        observed = {**rows[0], "model": "gpt-6.1-sol", "backend": "codex", "status": "completed",
+        observed = {**rows[0], "model": "gpt-6.2-sol", "backend": "codex", "status": "completed",
                     "observations": {"direct_calls_outside_script": 1, "cancelled_before_admission": 1},
                     "claude_persisted_tool_results": {"count": 1, "bytes": 85592}}
         report = route_metrics.report(self.root, {"models": models}, [observed], {})
@@ -169,8 +169,8 @@ class BenchChecks(unittest.TestCase):
         self.assertEqual(settings.execution_settings()["grader_backend"], "pi")
         self.assertTrue(all("-codemode-" in row["id"] for row in routes.schedule()))
         pins = routes.frozen_inputs()["lock"]
-        self.assertEqual(pins["revision"], 11)
-        self.assertEqual(pins["cli_toolchain"]["versions"], {"codex": "0.164.0", "claude_code": "2.1.311"})
+        self.assertEqual(pins["revision"], 12)
+        self.assertEqual(pins["cli_toolchain"]["versions"], {"codex": "0.172.0", "claude_code": "2.1.332"})
         self.assertIn("pi_toolchain", pins)
 
     def test_codex_solver_cannot_select_legacy_grader(self):
@@ -463,13 +463,15 @@ class BenchChecks(unittest.TestCase):
         request["messages"][0]["content"] = "Use codemap for source."
         self.assertTrue(cli_audit.audit_request(request, inventory))
         folder = self.root / "session"; folder.mkdir(parents=True)
+        from . import route_contract as routes
+        word = routes.TARGET_FORBIDDEN_WORD.title()
         rows = [{"type": "attachment", "attachment": {"type": "prompt_snapshot", "systemPrompt": ["Use codemap for source."]}},
                 {"type": "user", "message": {"role": "user", "content": "Inspect source."}},
-                {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "Grafana source body"}]}}]
+                {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": f"{word} source body"}]}}]
         path = folder / "claude-session-local.jsonl"
         path.write_text("".join(json.dumps(r) + "\n" for r in rows))
         self.assertTrue(cli_audit.audit_session(folder, inventory, "claude_code")["passed"])
-        rows.append({"type": "attachment", "attachment": {"type": "prompt_snapshot", "systemPrompt": ["Grafana hint"]}})
+        rows.append({"type": "attachment", "attachment": {"type": "prompt_snapshot", "systemPrompt": [f"{word} hint"]}})
         path.write_text("".join(json.dumps(r) + "\n" for r in rows))
         self.assertFalse(cli_audit.audit_session(folder, inventory, "claude_code")["passed"])
         self.assertTrue(cli_audit.audit_tools({"tools": [{"name": "Bash"}]}, {"solver_backend": "claude_code"}, {"enabled_tools": ["read"]}, {}))
@@ -505,7 +507,8 @@ class BenchChecks(unittest.TestCase):
         self.assertTrue(pi_audit.audit_system({"sections": {"preamble": "Use CodeGraph to inspect source."}}, native))
         body["input"][0]["content"] = "Use CodeGraph to inspect source."
         self.assertTrue(pi_audit.audit_request(body, native))
-        self.assertTrue(pi_audit.audit_text("SMOKE grafana alerting-alertmanager"))
+        from . import route_contract as routes
+        self.assertTrue(pi_audit.audit_text(f"SMOKE {routes.TARGET_FORBIDDEN_WORD} alerting-alertmanager"))
         text = "Source: file:///tmp/%62ench/private.txt"
         native["initialize"]["instructions"] = text
         self.assertTrue(any(v["kind"] == "absolute_path" for v in pi_audit.audit_text(text, inventory=native, product_owned=True)))
@@ -522,7 +525,8 @@ class BenchChecks(unittest.TestCase):
         path = session / "session.jsonl"
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.assertTrue(pi_audit.audit_session(folder, {})["passed"])
-        rows.append({"type": "message", "message": {"role": "system", "sections": {"rules": "Grafana hint"}}})
+        from . import route_contract as routes
+        rows.append({"type": "message", "message": {"role": "system", "sections": {"rules": f"{routes.TARGET_FORBIDDEN_WORD.title()} hint"}}})
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
         result = pi_audit.audit_session(folder, {})
         self.assertFalse(result["passed"])
@@ -815,21 +819,21 @@ assert.throws(() => tool.execute('id', {code:'invalid'}), /native parse error/);
         cli.write_text('''import json, sys
 sys.stdin.read()
 print(json.dumps({"type":"message_end", "message":{"role":"assistant", "provider":"openai-codex",
-    "model":"gpt-6-astra", "stopReason":"stop", "content":[{"type":"text", "text":"{}"}],
+    "model":"gpt-6.2-astra", "stopReason":"stop", "content":[{"type":"text", "text":"{}"}],
     "usage":{"input":70, "output":20, "cacheRead":30, "cacheWrite":0, "totalTokens":120}}}))
 print(json.dumps({"type":"agent_settled", "aborted":False}))
 ''')
-        tools = {"node": sys.executable, "pi_cli": str(cli), "versions": {"pi": "pi fixture-1.4.0"}}
+        tools = {"node": sys.executable, "pi_cli": str(cli), "versions": {"pi": "pi fixture-1.7.0"}}
         with patch.object(pi_grader.tool_artifacts, "pi_toolchain", return_value=tools, create=True), \
                 patch.object(pi_grader.pi_client, "operator_token", return_value="fixture-token"):
             result = runner.execute_model(self.root / "session", "fixture", settings=spec, grading=True,
                                           output_schema={}, usage_drain_seconds=0, agent_version="claude fixture")
         self.assertTrue(result["conditions_valid"])
         self.assertEqual(result["status"], "completed")
-        self.assertEqual(result["model"], "gpt-6-astra")
+        self.assertEqual(result["model"], "gpt-6.2-astra")
         self.assertEqual(result["backend"], "pi")
         self.assertEqual(result["provider"], "openai-codex")
-        self.assertEqual(result["agent_version"], "pi fixture-1.4.0")
+        self.assertEqual(result["agent_version"], "pi fixture-1.7.0")
         self.assertEqual(result["harness_attempts"], 1)
         self.assertEqual(result["usage_collection"]["drain_seconds"], 0)
         self.assertEqual(result["usage"]["total_tokens"]["value"], 120)
@@ -909,9 +913,9 @@ print(json.dumps({"type":"agent_settled", "aborted":False}))
 
 
     def test_source_inventory_rejects_untracked_and_ignored_before_indexing(self):
-        from . import execution, tool_indexes
+        from . import execution, route_contract as routes, tool_indexes
         from .core import digest
-        source = self.root / "grafana"
+        source = self.root / routes.SOURCE_DIR_NAME
         source.mkdir()
         (source / "tracked.py").write_text("pass\n")
         (source / ".gitignore").write_text(".codemap/\nignored.txt\n")
@@ -960,8 +964,10 @@ print(json.dumps({"type":"agent_settled", "aborted":False}))
         for message in ("MCP 응답 형식 오류", "source 경로가 없습니다", "잘못된 read 범위", "도구 인자 타입 오류: {}"):
             self.assertIn(message, messages)
         original = pi_audit.inspect.getsource
+        from . import route_contract as routes
+        injected_word = routes.TARGET_FORBIDDEN_WORD.title()
         for target in (route_transport.MCPClient, route_transport.auxiliary_call, route_transport.source_path):
-            with patch.object(pi_audit.inspect, "getsource", side_effect=lambda obj: 'def injected():\n    raise ValueError(f"Grafana {key}")\n' if obj is target else original(obj)):
+            with patch.object(pi_audit.inspect, "getsource", side_effect=lambda obj: f'def injected():\n    raise ValueError(f"{injected_word} {{key}}")\n' if obj is target else original(obj)):
                 self.assertTrue(pi_audit.audit_text(pi_audit.model_error_messages()))
 
 

@@ -58,7 +58,7 @@ while True: time.sleep(.02)
             stub.chmod(0o755)
             script.write_text(f"""
 import {{ backend }} from {json.dumps((settings.ROOT/'start.mjs').as_uri())};
-try {{ await backend('prepare',{{profile:'grafana-routes'}}); }}
+try {{ await backend('prepare',{{profile:{json.dumps(routes.PROFILE)}}}); }}
 catch(error) {{ process.exitCode=error.name==='BenchCancelled'?130:1; }}
 """)
             env["PATH"] = str(root) + os.pathsep + env["PATH"]
@@ -142,7 +142,7 @@ class CUIChecks(unittest.TestCase):
             cui.send("\r")
             self.assertEqual(cui.finish(), 0)
             self.assertEqual([c["action"] for c in cui.calls()], ["catalog", "prepare"])
-            self.assertEqual(cui.calls()[1]["request"]["solver_model"], "gpt-6.1-sol")
+            self.assertEqual(cui.calls()[1]["request"]["solver_model"], "gpt-6.2-sol")
         self.exercise(run)
 
     def test_fixed_profile_and_targets_are_forwarded(self):

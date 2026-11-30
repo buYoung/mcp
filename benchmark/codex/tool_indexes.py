@@ -20,8 +20,8 @@ from .runner import copy_source
 
 CORPUS = routes.PREPARATION / "corpus.json"
 BASELINES = routes.PREPARATION / "baselines"
-ZVEC_PORT = 19710
-CBM_UI_PORT = 19711
+ZVEC_PORT = 19700
+CBM_UI_PORT = 19701
 # Only these product-created roots may exist in an indexed work copy; never in the pinned checkout.
 SOURCE_METADATA = {"codemap-search": {".codemap"}, "codegraph": {".codegraph"}, "zvec-grep": {".zvec-grep"},
                    "codebase-memory-mcp": {".codebase-memory"}, "graphify": set(), "rg": set()}
@@ -81,23 +81,23 @@ def prepare_source(emit=print) -> dict:
     for name in ("02-delivery.json", "03-artifacts.json"):
         record = read_json(routes.EVIDENCE / name)
         require(record["contract_hash"] == routes.contract()["contract_hash"], f"선행 계약 변경: {name}")
-    source = settings.CACHE / "grafana"
+    source = settings.CACHE / routes.SOURCE_DIR_NAME
     routes.PREPARATION.mkdir(parents=True, exist_ok=True)
     if not source.exists():
-        emit("고정 Grafana 전체 소스 취득")
-        stage = routes.PREPARATION / "grafana-checkout"
+        emit(f"고정 {routes.SOURCE_REPO} 전체 소스 취득")
+        stage = routes.PREPARATION / f"{routes.SOURCE_DIR_NAME}-checkout"
         stage.mkdir(exist_ok=True)
         if not (stage / ".git").exists():
             run_logged(["git", "init", "--quiet"], stage, routes.PREPARATION / "source-init.log")
-            run_logged(["git", "remote", "add", "origin", "https://github.com/grafana/grafana.git"], stage,
+            run_logged(["git", "remote", "add", "origin", routes.SOURCE_URL], stage,
                        routes.PREPARATION / "source-remote.log")
         run_logged(["git", "fetch", "--no-tags", "--depth=1", "origin", routes.SOURCE_COMMIT], stage,
                    routes.PREPARATION / "source-fetch.log", timeout=1800)
         run_logged(["git", "checkout", "--quiet", "--detach", routes.SOURCE_COMMIT], stage,
                    routes.PREPARATION / "source-checkout.log")
         stage.rename(source)
-    require(command(["git", "rev-parse", "--show-toplevel"], source).strip() == str(source), "독립 Grafana Git 복제본 필요")
-    require(command(["git", "rev-parse", "HEAD"], source).strip() == routes.SOURCE_COMMIT, "Grafana source commit 변경")
+    require(command(["git", "rev-parse", "--show-toplevel"], source).strip() == str(source), "독립 대상 Git 복제본 필요")
+    require(command(["git", "rev-parse", "HEAD"], source).strip() == routes.SOURCE_COMMIT, "고정 source commit 변경")
     inventory = tracked_manifest(source)
     evidence = read_json(routes.DATA / "evidence.json")
     for name, expected in evidence["source_manifest"].items():
@@ -111,7 +111,7 @@ def prepare_source(emit=print) -> dict:
               "source_sha256": digest(inventory), "tracked_files": len(inventory),
               "verified_evidence_files": len(evidence["source_manifest"]), "verified_excerpts": len(evidence["evidence"])}
     write_json(CORPUS, result)
-    emit(f"Grafana 추적 파일 {len(inventory)}개, 근거 파일 {len(evidence['source_manifest'])}개·구간 {len(evidence['evidence'])}개 확인")
+    emit(f"{routes.SOURCE_REPO} 추적 파일 {len(inventory)}개, 근거 파일 {len(evidence['source_manifest'])}개·구간 {len(evidence['evidence'])}개 확인")
     return result
 
 
@@ -431,6 +431,7 @@ def probe_inputs(state: dict, artifacts: dict) -> dict:
             "configuration": probe_configuration(state["id"], state, artifacts),
             "codex_version": None if agent else command([cli_toolchain()["codex"], "--version"]).strip(),
             "implementation_hashes": routes.implementation_hashes([
+                "benchmark/target_specs.py",
                 "benchmark/codex/tool_indexes.py", "benchmark/codex/route_transport.py", "benchmark/codex/native_baseline.py",
                 "benchmark/codex/tool_artifacts.py", "benchmark/codex/route_prepare.py", "benchmark/codex/runner.py",
                 "benchmark/codex/responses.py", "benchmark/codex/core.py", "benchmark/codex/settings.py", "benchmark/codex/usage.py", "benchmark/codex/claude_client.py",

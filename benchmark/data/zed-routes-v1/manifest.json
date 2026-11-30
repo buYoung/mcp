@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "dataset_id": "zed-routes-v1",
+  "revision": 2,
+  "status": "content_frozen",
+  "target_release": "1.1.0",
+  "source": {
+    "repository": "zed-industries/zed",
+    "commit": "985bbf42e684ef5b5a9312a6abf075aeafbaf5b9"
+  },
+  "neutral_warmup_probe": "crates/line_ending_selector/src/line_ending_selector.rs",
+  "question_order": [
+    "agent-sandbox-isolation",
+    "branch-diff-and-gutter-base",
+    "lsp-call-hierarchy"
+  ],
+  "counts": {
+    "questions": 3,
+    "core_facts": 21,
+    "extended_facts": 15,
+    "source_files": 51,
+    "evidence_ranges": 115,
+    "non_scoring_notes": 3
+  },
+  "files": {
+    "README.md": {
+      "sha256": "b3e97935b95ab1b9725717dd25b4a821573a0f3a51a5d46be180ef951739b72d",
+      "bytes": 2698
+    },
+    "dataset.json": {
+      "sha256": "ab8d7428c9f73ac7bce3571f877854178e253d4b96a33d06289bc8fc24ee373f",
+      "bytes": 53021
+    },
+    "evidence.json": {
+      "sha256": "6de37f5af6d3ee1cd3c89ce8e8ba291175cd8883a029dd48eaa44d196cb0b8a7",
+      "bytes": 225553
+    },
+    "grading.json": {
+      "sha256": "2339ed38c7b12b43544cd4b0cecadbba92a7e8dca3e92294b10688439d1a98c3",
+      "bytes": 7876
+    },
+    "questions.json": {
+      "sha256": "eccbabfee3c0072a2565ff92fbf7c2f821fce0469726063cea6df92223c02519",
+      "bytes": 802
+    }
+  },
+  "approval": {
+    "request": "Swarm #217 coordinator approval: freeze zed-routes-v1; revision 2 (Swarm #232 Q2 symmetric rubric audit): de-pack internal implementation micro-gates from Q2 Core B2/B3/B5/B6, add B37 (branch_diff.rs toolbar uses_display_diff), and replace off-topic BE3 (DiffBase::Staged) with BranchDiffAddon status override. Q1, Q3, questions.json, and grading.json unchanged."
+  },
+  "provenance": {
+    "source_identity": "고정 COMMIT의 Git blob SHA-1와 원본 바이트 SHA-256 검증",
+    "training_cutoff": {
+      "cutoff_utc": "2026-07-01T00:00:00Z",
+      "method": "shallow clone(--depth 1) 환경으로, 공식 zed.dev/releases 릴리스 시점(v1.14 2026-08, v1.19 2026-09, v1.29 2026-11) 및 저장소 내 m_2026_* 마이그레이션으로 교차 검증.",
+      "questions": {
+        "agent-sandbox-isolation": {
+          "release": "Zed v1.14",
+          "introduced": "2026-08",
+          "post_cutoff_verified": true
+        },
+        "branch-diff-and-gutter-base": {
+          "release": "Zed v1.29",
+          "introduced": "2026-11",
+          "post_cutoff_verified": true
+        },
+        "lsp-call-hierarchy": {
+          "release": "Zed v1.19",
+          "introduced": "2026-09",
+          "post_cutoff_verified": true
+        }
+      }
+    },
+    "memory_measurement": {
+      "status": "미측정",
+      "model_requests": 0
+    },
+    "verification_boundary": "정적 로컬 크레이트 경계·호출·타입·RPC 계약만 확인. 실제 OS 샌드박스·Git CLI·LSP 서버 실행은 미실행."
+  },
+  "evaluation_status": {
+    "status_as_of_build": {
+      "is_difficulty_empirically_validated": false,
+      "solver_runs": 0,
+      "grader_calibration_runs": 0,
+      "model_requests_by_builder": 0
+    }
+  },
+  "execution_contract": {
+    "binding_rule": "route_contract.DATASET_MANIFEST_SHA256 == SHA256(manifest.json)",
+    "planned_questions": 3,
+    "selection_stage": "smoke_candidates",
+    "grader": {
+      "model": "gpt-6.2-astra",
+      "reasoning_effort": "high"
+    }
+  }
+}

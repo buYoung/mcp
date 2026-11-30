@@ -13,7 +13,7 @@ from . import grading_support as support, route_contract as routes
 from .campaign_store import durable_bytes, durable_json, timestamp
 from .core import canonical, digest, file_digest, read_json, require, write_json
 
-INSTRUCTIONS = """고정 Grafana 커밋에 대한 답변을 제공된 rubric대로 채점한다.
+INSTRUCTIONS = f"""{routes.GRADING_SUBJECT}에 대한 답변을 제공된 rubric대로 채점한다.
 core와 extended 각 fact의 correct와 supported를 독립적으로 true, false, indeterminate로 판정한다.
 인용 누락·잘못된 인용·불충분한 인용은 supported=false다. 평가자의 원문 접근 불능만 해당 차원의 보류 사유다.
 answer_units와 citation_index는 실제 답변에서 추출했다. private_evidence는 정답 검증용이며 답변 인용을 대신하지 않는다.
@@ -105,7 +105,7 @@ def citation_index(answer: str) -> list[dict]:
     result = []
     for row in records:
         path = urllib.parse.unquote(row["path"])
-        prefix = f"https://github.com/grafana/grafana/blob/{routes.SOURCE_COMMIT}/"
+        prefix = f"https://github.com/{routes.SOURCE_REPO}/blob/{routes.SOURCE_COMMIT}/"
         if path.startswith(prefix):
             path = path[len(prefix):]
         path = re.sub(r"^/frozen-grafana/source-\d+/", "", path).removeprefix("./")

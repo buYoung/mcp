@@ -9,7 +9,7 @@ S=$(cd "$(dirname "$0")" && pwd)
 . "$S/bench_common.sh" "${1:-}" || exit 1
 arms=${2:?arms: all or a comma list} expected=${3:?full commit the harness must pin}
 model=${BENCH_SOLVER_MODEL:-all}
-[ -e "$CODEMAP_BENCH_CACHE/route-preparation/plans" ] && { echo "cache already prepared: $CODEMAP_BENCH_CACHE"; exit 1; }
+[ "${BENCH_ALLOW_SHARED_CACHE:-0}" = "1" ] || [ ! -e "$CODEMAP_BENCH_CACHE/route-preparation/plans" ] || { echo "cache already prepared: $CODEMAP_BENCH_CACHE (set BENCH_ALLOW_SHARED_CACHE=1 to share indexes across clients)"; exit 1; }
 cd "$BENCH_REPO" || exit 1
 pinned=$("$BENCH_PY" -c "from $BENCH_PACKAGE import route_contract as r; s = r.arm_contracts()[0]; print(s['git_ref'], s['commit'])") || exit 1
 ref=${pinned%% *} commit=${pinned##* }

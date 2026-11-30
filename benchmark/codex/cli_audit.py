@@ -63,16 +63,26 @@ def private_context_violations(value) -> list[dict]:
 def audit_system(value, inventory: dict) -> list[dict]:
     errors = private_context_violations(value)
     instructions = inventory.get("initialize", {}).get("instructions", "")
+    first_line = instructions.strip().split("\n", 1)[0].strip() if instructions.strip() else ""
     for location, original in pi_audit.strings(value):
         errors += pi_audit.path_violations(original, location)
         text = original.replace(instructions, "[native instructions]") if instructions else original
         if instructions.strip():
             # Claude trims instructions and can render a bounded native prefix. Exempt only an exact proven prefix.
             text = text.replace(instructions.strip(), "[native instructions]")
+            if first_line:
+                # Codex 0.172.0 lists deferred MCP namespaces using the exact first line (or bounded "..." prefix) of server instructions.
+                text = text.replace(f"- mcp__navigation: {first_line}", "[native namespace summary]")
+                for match in re.finditer(r"(?m)^- mcp__navigation: (.+?)\.\.\.$", text):
+                    prefix = match.group(1)
+                    if len(prefix) >= 20 and first_line.startswith(prefix):
+                        text = text.replace(match.group(), "[native namespace summary]")
             for match in re.finditer(re.escape(instructions[:64]) + r"[\s\S]*?… \[truncated\]", text):
                 prefix = match.group().removesuffix("… [truncated]")
                 if instructions.startswith(prefix):
                     text = text.replace(match.group(), "[native instructions prefix]")
+        # Codex 0.172.0 built-in gpt-6.2-sol system instructions list the Google Font "Workbench".
+        text = text.replace("Work Sans, Workbench, Xanh Mono", "Work Sans, [font], Xanh Mono")
         errors += pi_audit.audit_text(text)
     return errors
 
@@ -133,7 +143,7 @@ def audit_tools(body: dict, spec: dict, relay: dict | None, inventory: dict) -> 
         allowed = expected
     else:
         expected = {"functions.exec", "functions.wait"}
-        allowed = expected | {"functions.update_plan", "functions.request_user_input", "functions.request_user_input_async", "clock.curr_time", "clock.sleep"}
+        allowed = expected | {"functions.update_plan", "functions.request_user_input", "functions.request_user_input_async", "functions.send_message_to_user_async", "clock.curr_time", "clock.sleep"}
     if not expected <= declared or declared - allowed:
         return [{"kind": "unexpected_declared_tools", "expected": sorted(expected), "allowed": sorted(allowed), "actual": sorted(declared)}]
     return []

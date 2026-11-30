@@ -56,5 +56,12 @@ def targets() -> list[dict]:
 
 
 def harness_identity() -> str:
-    paths = [*ROOT.glob("*.py"), *ROOT.glob("*.mjs"), *[p for p in (ROOT / "data").rglob("*") if p.is_file()]]
-    return digest({str(path.relative_to(ROOT)): file_digest(path) for path in sorted(set(paths))})
+    from . import route_contract as routes
+    paths = [
+        *ROOT.glob("*.py"),
+        *ROOT.glob("*.mjs"),
+        REPOSITORY / "benchmark/target_specs.py",
+        *[p for p in (ROOT / "data").rglob("*") if p.is_file()],
+        *[p for p in routes.DATA.rglob("*") if p.is_file()],
+    ]
+    return digest({str(path.relative_to(REPOSITORY)): file_digest(path) for path in sorted(set(paths))})

@@ -74,10 +74,12 @@ def boundary(value: dict, folder: Path, denied_paths: list[Path], *, metadata_ro
     env = clean_environment({"CODEX_HOME": str(codex_home)})
     source = Path(value["source"])
     from .codex_client import executable
+    from . import route_contract as routes
     base = [executable(), "sandbox", "-C", str(source), "-P", PROFILE, *options(value), "--"]
+    word = routes.TARGET_FORBIDDEN_WORD
     cases = [("source_read", ["/bin/cat", "README.md"], True),
-             ("native_rg", ["/bin/sh", "-c", 'command -v rg && rg --version && rg Grafana README.md'], True),
-             ("native_rg_login", [os.environ.get("SHELL", "/bin/sh"), "-lc", 'command -v rg && rg --version && rg Grafana README.md'], True)]
+             ("native_rg", ["/bin/sh", "-c", f"command -v rg && rg --version && rg {word} README.md"], True),
+             ("native_rg_login", [os.environ.get("SHELL", "/bin/sh"), "-lc", f"command -v rg && rg --version && rg {word} README.md"], True)]
     # Never read real answer/session files to test denial: use disposable stand-ins instead.
     from .isolation import canary_files, hidden_references
     scratch = source / ".benchmark-write-boundary-probe"

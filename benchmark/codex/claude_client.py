@@ -97,7 +97,7 @@ def capabilities(*, check_auth=True) -> dict:
     with tempfile.TemporaryDirectory(dir=CACHE, prefix="") as directory:
         env = {**environment(local=True), **private_environment(Path(directory) / "home")}
         version = subprocess.run([binary, "--version"], cwd=directory, env=env, capture_output=True, text=True, check=True, timeout=30).stdout.strip()
-        require(version == "2.1.311 (Claude Code)", "Claude Code pin mismatch")
+        require(version == "2.1.332 (Claude Code)", "Claude Code pin mismatch")
         help_text = subprocess.run([binary, "--help"], cwd=directory, env=env, capture_output=True, text=True, check=True, timeout=30).stdout
         if check_auth:
             require_operator_auth()
