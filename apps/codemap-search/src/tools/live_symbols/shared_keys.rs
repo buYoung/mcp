@@ -29,8 +29,7 @@ const MAX_KEY_LINE_BYTES_WITH_SNIPPET: usize = 460;
 /// Live 1-line snippet caps for top rare / cross-language keys.
 const MAX_SNIPPETS_PER_TRAILER: usize = 5;
 const MAX_SNIPPET_CHARS: usize = 96;
-pub(crate) const HEADER: &str =
-    "[Same keys used outside this window (exact text match, approximate)]";
+pub(crate) const HEADER: &str = "[Shared keys]";
 
 /// Inverted index from exact key text to `(file_index, line)` sites in a published snapshot.
 /// Built lazily once per snapshot generation so shared-key lookups run in O(1) without scanning

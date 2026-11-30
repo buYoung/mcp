@@ -156,10 +156,16 @@ async fn test_redact_ten_secrets_in_ten_thousand_line_file() {
         started.elapsed().as_millis()
     );
     assert_eq!(
-        output.lines().filter(|line| line.contains('→')).count(),
+        output
+            .lines()
+            .filter(|line| {
+                line.split_once('|')
+                    .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .count(),
         LINE_COUNT
     );
-    assert!(output.contains("10000→}"));
+    assert!(output.contains("10000|}"));
     assert!(output.contains("referencePassword: string = externalToken"));
     assert!(output.contains("public-fixture-neighbor"));
     assert!(output.contains("postgres://reader:[REDACTED]@localhost/example"));
@@ -184,7 +190,7 @@ async fn test_redact_ten_secrets_in_ten_thousand_line_file() {
             text(&response).contains("[REDACTED]"),
             "case at line {line}"
         );
-        assert!(text(&response).contains(&format!("{line}→")));
+        assert!(text(&response).contains(&format!("{line}|")));
     }
     eprintln!(
         "large redaction fixture: ten read windows={}ms",

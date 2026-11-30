@@ -91,7 +91,10 @@ fn read_path(arguments: &Value) -> Option<String> {
         .map(display_path)
 }
 fn source_row(line: &str) -> Option<LineKey> {
-    let (number, body) = line.trim_start().split_once('→')?;
+    let (number, body) = line
+        .split_once('|')
+        .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .or_else(|| line.trim_start().split_once('→'))?;
     let number = number.parse::<usize>().ok().filter(|n| *n > 0)?;
     Some((number, blake3::hash(body.as_bytes())))
 }
@@ -512,6 +515,15 @@ mod tests {
         lines
             .iter()
             .enumerate()
+            .map(|(i, line)| format!("{}|{line}", start_line + i))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn search_numbered_lines(lines: &[&str], start_line: usize) -> String {
+        lines
+            .iter()
+            .enumerate()
             .map(|(i, line)| format!("{:>6}\u{2192}{line}", start_line + i))
             .collect::<Vec<_>>()
             .join("\n")
@@ -568,7 +580,7 @@ mod tests {
         history.begin_request();
         let mut search_resp = text_response(format!(
             "## 1. {conn}\n{}\n",
-            numbered_lines(&connection_lines[0..3], 1)
+            search_numbered_lines(&connection_lines[0..3], 1)
         ));
         history.prepare(
             "search",
@@ -679,5 +691,80 @@ mod tests {
             !enclosing_out.contains(REMOVED_DUPLICATE_NOTE),
             "{enclosing_out}"
         );
+    }
+
+    #[test]
+    fn compact_read_prefix_and_concise_headers_deduplicate_cleanly() {
+        let _pin = crate::config::pin_test_config(crate::config::ResolvedConfig::default());
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("sample.rs");
+        std::fs::write(&path, "pub fn a() {\n    let x = 1 | 2;\n}\n").unwrap();
+        let path_str = path.to_string_lossy().into_owned();
+
+        // Compact `read` output uses unpadded `N|` prefixes and preserves `|` inside code.
+        let rendered = crate::tools::read::read_file(&json!({
+            "file_path": path_str,
+            "offset": 1,
+            "limit": 3,
+            "view": "source",
+        }))
+        .unwrap();
+        assert_eq!(rendered, "1|pub fn a() {\n2|    let x = 1 | 2;\n3|}");
+
+        // Compact `range_heading` formats path + inclusive line bounds cleanly and escapes newlines.
+        assert_eq!(
+            crate::tools::read::range_heading(
+                1,
+                &json!({ "file_path": "src/a.rs", "offset": 40, "limit": 120 })
+            ),
+            "## 1. src/a.rs:40-159\n"
+        );
+        assert_eq!(
+            crate::tools::read::range_heading(2, &json!({ "file_path": "src/b.rs" })),
+            "## 2. src/b.rs\n"
+        );
+        assert_eq!(
+            crate::tools::read::range_heading(3, &json!({ "file_path": "src/c.rs", "offset": 20 })),
+            "## 3. src/c.rs:20-EOF\n"
+        );
+        assert_eq!(
+            crate::tools::read::range_heading(
+                4,
+                &json!({ "file_path": "a\nb.rs", "offset": 1, "limit": 2 })
+            ),
+            "## 4. \"a\\nb.rs\":1-2\n"
+        );
+
+        // All 5 concise trailer headers deduplicate cleanly per section/row with `1|` rows.
+        assert_eq!(
+            TRAILER_HEADERS,
+            [
+                "[Outside callers]",
+                "[Outside callees]",
+                "[Implementations]",
+                "[Shared keys]",
+                "[Importers]",
+            ]
+        );
+        let with_trailers = format!(
+            "{rendered}\n[Outside callers]\n- a L1: main (main.rs:2)\n[Outside callees]\n- a L1: helper (util.rs:5)\n[Implementations]\n- T.a L1: Impl.a (impl.rs:3)\n[Shared keys]\n- \"k\" L2: other.rs: f L4\n[Importers]\n- a L1: user.rs: run L9"
+        );
+        let mut history = SourceHistory::default();
+        let args = json!({ "file_path": path_str, "offset": 1, "limit": 3, "view": "source" });
+
+        history.begin_request();
+        let mut first = text_response(with_trailers.clone());
+        let f1 = history.prepare("read", &args, &mut first);
+        history.commit_written();
+        assert_eq!(f1.lines, 0);
+        assert_eq!(response_str(&first), with_trailers);
+
+        // Exact repeat folds both compact `1|` source rows and all 5 concise trailer sections.
+        history.begin_request();
+        let mut repeat = text_response(with_trailers);
+        let f2 = history.prepare("read", &args, &mut repeat);
+        history.commit_written();
+        assert_eq!(f2.lines, 3);
+        assert_eq!(response_str(&repeat), REMOVED_DUPLICATE_NOTE);
     }
 }

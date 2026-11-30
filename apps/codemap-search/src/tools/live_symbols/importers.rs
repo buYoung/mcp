@@ -32,8 +32,7 @@ const PARTIAL_LINE: &str =
 /// Said instead of the trailer when the lookup stopped before finding any importing file, so
 /// the stop does not read as "no other file imports these".
 const TIME_LIMIT_LINE: &str = "[Importing files unavailable: the lookup reached its time limit before finding any; more may exist (grep the name).]";
-pub(crate) const HEADER: &str =
-    "[Other files importing this window's declarations (static analysis, approximate)]";
+pub(crate) const HEADER: &str = "[Importers]";
 
 /// One declaration of the window, or the file as a whole, and the files importing it.
 struct Declaration<'a> {

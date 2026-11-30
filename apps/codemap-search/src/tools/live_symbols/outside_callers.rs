@@ -23,7 +23,7 @@ const PARTIAL_LINE: &str =
     "\n- caller lookup stopped at its time limit; more outside callers may exist (view=relations)";
 const TIME_LIMIT_REASON: &str =
     "the lookup reached its time limit before finding any; more may exist (view=relations)";
-pub(crate) const HEADER: &str = "[Callers from outside this window (static analysis, approximate)]";
+pub(crate) const HEADER: &str = "[Outside callers]";
 
 /// The trailer for a read window, within `byte_cap` bytes and never above [`TRAILER_BYTE_CAP`],
 /// reusing a shared warm `SourceResolver`, snapshot, Cargo crate graph, and test filter across

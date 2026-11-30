@@ -76,13 +76,21 @@ pub(crate) fn range_arguments(common: &Value, range: &Value) -> Result<Value, (i
 pub(crate) fn range_heading(index: usize, range: &Value) -> String {
     let path = resolve_file_path_arg(range).unwrap_or("<missing file_path>");
     let (offset, limit) = resolve_window_args(range);
-    let offset = offset.unwrap_or(1).max(1);
-    let limit = limit.map_or_else(|| "EOF".into(), |limit| limit.to_string());
+    let start = offset.unwrap_or(1).max(1);
     // JSON quoting keeps paths containing newlines from forging another section.
-    format!(
-        "## Range {index}: {} (requested offset={offset}, limit={limit})\n",
-        serde_json::json!(path)
-    )
+    let safe_path = if path.contains(['\n', '\r']) {
+        serde_json::json!(path).to_string()
+    } else {
+        path.to_string()
+    };
+    match limit {
+        Some(n) => format!(
+            "## {index}. {safe_path}:{start}-{}\n",
+            start.saturating_add(n.saturating_sub(1))
+        ),
+        None if start > 1 => format!("## {index}. {safe_path}:{start}-EOF\n"),
+        None => format!("## {index}. {safe_path}\n"),
+    }
 }
 
 pub(crate) fn range_brief_spec(range: &Value) -> String {
@@ -120,14 +128,13 @@ fn is_unsupported_extension(path: &std::path::Path) -> bool {
         .is_some_and(|ext| UNSUPPORTED_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
-/// Format file content with right-justified, arrow-delimited line numbers
-/// (`␠␠␠␠␠1→content`), matching Claude Code's `addLineNumbers`. `start_line` is
-/// 1-indexed.
+/// Format file content with compact unpadded ASCII line numbers (`1|content`) so every line
+/// keeps its exact 1-based line number and original indentation without padding or UTF-8 overhead.
 fn add_line_numbers(lines: &[&str], start_line: usize) -> String {
     lines
         .iter()
         .enumerate()
-        .map(|(i, line)| format!("{:>6}\u{2192}{}", i + start_line, line))
+        .map(|(i, line)| format!("{}|{}", i + start_line, line))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -387,8 +394,7 @@ fn read_file_impl(args: &Value, should_capture_bodies: bool) -> Result<LiveOutpu
                 for (i, line) in window.iter().enumerate() {
                     let line_no = start_line + i;
                     let digits = line_no.checked_ilog10().map_or(1, |d| d as usize + 1);
-                    let row_len =
-                        digits.max(6) + "\u{2192}".len() + line.len() + usize::from(i > 0);
+                    let row_len = digits + 1 + line.len() + usize::from(i > 0);
                     let limit_bytes = if kept == 0 {
                         first_line_max
                     } else {

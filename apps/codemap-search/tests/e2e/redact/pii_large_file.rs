@@ -107,7 +107,10 @@ fn assert_source_window(response: &Value, expected: &[String], first_line: usize
     assert!(response["result"]["isError"] != true, "{}", text(response));
     let rendered: Vec<_> = text(response)
         .lines()
-        .filter_map(|line| line.split_once('→'))
+        .filter_map(|line| {
+            line.split_once('|')
+                .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
         .collect();
     assert_eq!(rendered.len(), count, "missing source lines");
     for (index, (number, actual)) in rendered.iter().enumerate() {

@@ -86,8 +86,7 @@ impl Eligibility<'_> {
     }
 }
 
-pub(crate) const SOURCE_TRAILER_HEADER: &str =
-    "[Implementations and overrides outside this window (static analysis)]";
+pub(crate) const SOURCE_TRAILER_HEADER: &str = "[Implementations]";
 
 fn link_tags(link: &Link) -> String {
     let mut tags = String::new();

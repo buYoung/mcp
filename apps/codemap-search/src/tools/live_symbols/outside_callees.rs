@@ -23,7 +23,7 @@ const TRAILER_TIME_BUDGET: Duration = Duration::from_millis(150);
 /// UI / framework helpers). Suppressing them keeps `CALLEES_PER_FUNCTION` focused on domain edges.
 const UBIQUITOUS_CALLEE_MIN_FILES: usize = 40;
 const UBIQUITOUS_CALLEE_PCT: usize = 3;
-pub(crate) const HEADER: &str = "[Calls to definitions outside this window (static analysis)]";
+pub(crate) const HEADER: &str = "[Outside callees]";
 
 fn is_ubiquitous_cross_file_callee(effective_fan_in: usize, lang_files: usize) -> bool {
     let threshold = (lang_files * UBIQUITOUS_CALLEE_PCT / 100).max(UBIQUITOUS_CALLEE_MIN_FILES);

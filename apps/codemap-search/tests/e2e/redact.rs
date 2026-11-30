@@ -148,7 +148,7 @@ async fn test_redact_masks_all_mcp_views_and_preserves_matching_and_disk() {
     assert!(!response
         .to_string()
         .contains("sk-proj-abcdefghijklmnopqrstuv0123456789"));
-    assert!(text(&response).contains("3→pub const SAFE: &str = \"visible-message\";"));
+    assert!(text(&response).contains("3|pub const SAFE: &str = \"visible-message\";"));
     assert_eq!(
         std::fs::read_to_string(repo.path().join("src/lib.rs")).unwrap(),
         source
@@ -189,7 +189,7 @@ async fn test_redact_protects_interior_lines_and_search_truncation() {
             json!({"file_path":path,"offset":2,"limit":1,"view":"source"}),
         )
         .await;
-        assert!(text(&response).contains("2→"), "{response}");
+        assert!(text(&response).contains("2|"), "{response}");
         assert!(!response.to_string().contains(secret), "{response}");
         let response = call(
             &mut client,
@@ -226,7 +226,7 @@ async fn test_redact_protects_interior_lines_and_search_truncation() {
     )
     .await;
     assert!(
-        text(&response).contains("4→public = 'visible'"),
+        text(&response).contains("4|public = 'visible'"),
         "{response}"
     );
 }
