@@ -136,12 +136,24 @@ codemap-bench-rubric {
     inset-block-start: 0;
     z-index: 1;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--cm-gap-sm);
     padding: 0.7rem 1rem;
     border-block-end: 1px solid var(--cm-border-subtle);
     background: var(--cm-bg-surface);
+}
+
+.bench-rubric-popover-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cm-gap-sm);
+    flex-shrink: 0;
+}
+
+.bench-rubric-popover[data-rubric-scope="single"] .bench-rubric-repo-switch {
+    display: none;
 }
 
 .bench-rubric-popover-title {

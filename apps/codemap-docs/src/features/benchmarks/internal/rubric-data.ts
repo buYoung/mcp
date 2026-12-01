@@ -17,7 +17,7 @@ const KO_CORE_QUESTIONS: RubricQuestion[] = [
         id: "git-sync-job-dispatch",
         repo: "grafana",
         tabLabel: "Git 동기화 작업",
-        singleTitle: "git-sync-job-dispatch · Core (7)",
+        singleTitle: "Grafana · git-sync-job-dispatch · Core (7)",
         items: [
             {
                 lang: "TS ↔ Go",
@@ -56,7 +56,7 @@ const KO_CORE_QUESTIONS: RubricQuestion[] = [
         id: "alertmanager-config-autosync",
         repo: "grafana",
         tabLabel: "Alertmanager 동기화",
-        singleTitle: "alertmanager-config-autosync · Core (7)",
+        singleTitle: "Grafana · alertmanager-config-autosync · Core (7)",
         items: [
             {
                 lang: "TS",
@@ -95,7 +95,7 @@ const KO_CORE_QUESTIONS: RubricQuestion[] = [
         id: "scope-annotation-filter",
         repo: "grafana",
         tabLabel: "스코프 주석",
-        singleTitle: "scope-annotation-filter · Core (7)",
+        singleTitle: "Grafana · scope-annotation-filter · Core (7)",
         items: [
             {
                 lang: "TS",
@@ -133,7 +133,7 @@ const KO_CORE_QUESTIONS: RubricQuestion[] = [
         id: "agent-sandbox-isolation",
         repo: "zed",
         tabLabel: "에이전트 샌드박스",
-        singleTitle: "agent-sandbox-isolation · Core (7)",
+        singleTitle: "Zed · agent-sandbox-isolation · Core (7)",
         items: [
             {
                 lang: "Rust",
@@ -172,7 +172,7 @@ const KO_CORE_QUESTIONS: RubricQuestion[] = [
         id: "branch-diff-and-gutter-base",
         repo: "zed",
         tabLabel: "브랜치 Diff·여백",
-        singleTitle: "branch-diff-and-gutter-base · Core (7)",
+        singleTitle: "Zed · branch-diff-and-gutter-base · Core (7)",
         items: [
             {
                 lang: "Rust",
@@ -208,7 +208,7 @@ const KO_CORE_QUESTIONS: RubricQuestion[] = [
         id: "lsp-call-hierarchy",
         repo: "zed",
         tabLabel: "LSP 호출 계층",
-        singleTitle: "lsp-call-hierarchy · Core (7)",
+        singleTitle: "Zed · lsp-call-hierarchy · Core (7)",
         items: [
             {
                 lang: "Rust",
@@ -248,7 +248,7 @@ const KO_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "git-sync-job-dispatch",
         repo: "grafana",
         tabLabel: "Git 동기화 작업",
-        singleTitle: "git-sync-job-dispatch · Extended (5)",
+        singleTitle: "Grafana · git-sync-job-dispatch · Extended (5)",
         items: [
             {
                 lang: "Go",
@@ -279,7 +279,7 @@ const KO_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "alertmanager-config-autosync",
         repo: "grafana",
         tabLabel: "Alertmanager 동기화",
-        singleTitle: "alertmanager-config-autosync · Extended (5)",
+        singleTitle: "Grafana · alertmanager-config-autosync · Extended (5)",
         items: [
             {
                 lang: "Go",
@@ -308,7 +308,7 @@ const KO_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "scope-annotation-filter",
         repo: "grafana",
         tabLabel: "스코프 주석",
-        singleTitle: "scope-annotation-filter · Extended (5)",
+        singleTitle: "Grafana · scope-annotation-filter · Extended (5)",
         items: [
             {
                 lang: "Go",
@@ -337,7 +337,7 @@ const KO_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "agent-sandbox-isolation",
         repo: "zed",
         tabLabel: "에이전트 샌드박스",
-        singleTitle: "agent-sandbox-isolation · Extended (5)",
+        singleTitle: "Zed · agent-sandbox-isolation · Extended (5)",
         items: [
             {
                 lang: "Rust",
@@ -366,7 +366,7 @@ const KO_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "branch-diff-and-gutter-base",
         repo: "zed",
         tabLabel: "브랜치 Diff·여백",
-        singleTitle: "branch-diff-and-gutter-base · Extended (5)",
+        singleTitle: "Zed · branch-diff-and-gutter-base · Extended (5)",
         items: [
             {
                 lang: "Rust",
@@ -396,7 +396,7 @@ const KO_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "lsp-call-hierarchy",
         repo: "zed",
         tabLabel: "LSP 호출 계층",
-        singleTitle: "lsp-call-hierarchy · Extended (5)",
+        singleTitle: "Zed · lsp-call-hierarchy · Extended (5)",
         items: [
             {
                 lang: "Rust",
@@ -428,7 +428,7 @@ const EN_CORE_QUESTIONS: RubricQuestion[] = [
         id: "git-sync-job-dispatch",
         repo: "grafana",
         tabLabel: "Git sync jobs",
-        singleTitle: "git-sync-job-dispatch · Core (7)",
+        singleTitle: "Grafana · git-sync-job-dispatch · Core (7)",
         items: [
             {
                 lang: "TS ↔ Go",
@@ -467,7 +467,7 @@ const EN_CORE_QUESTIONS: RubricQuestion[] = [
         id: "alertmanager-config-autosync",
         repo: "grafana",
         tabLabel: "Alertmanager sync",
-        singleTitle: "alertmanager-config-autosync · Core (7)",
+        singleTitle: "Grafana · alertmanager-config-autosync · Core (7)",
         items: [
             {
                 lang: "TS",
@@ -506,7 +506,7 @@ const EN_CORE_QUESTIONS: RubricQuestion[] = [
         id: "scope-annotation-filter",
         repo: "grafana",
         tabLabel: "Scope annotations",
-        singleTitle: "scope-annotation-filter · Core (7)",
+        singleTitle: "Grafana · scope-annotation-filter · Core (7)",
         items: [
             {
                 lang: "TS",
@@ -544,7 +544,7 @@ const EN_CORE_QUESTIONS: RubricQuestion[] = [
         id: "agent-sandbox-isolation",
         repo: "zed",
         tabLabel: "Agent sandbox",
-        singleTitle: "agent-sandbox-isolation · Core (7)",
+        singleTitle: "Zed · agent-sandbox-isolation · Core (7)",
         items: [
             {
                 lang: "Rust",
@@ -583,7 +583,7 @@ const EN_CORE_QUESTIONS: RubricQuestion[] = [
         id: "branch-diff-and-gutter-base",
         repo: "zed",
         tabLabel: "Branch diff & gutter",
-        singleTitle: "branch-diff-and-gutter-base · Core (7)",
+        singleTitle: "Zed · branch-diff-and-gutter-base · Core (7)",
         items: [
             {
                 lang: "Rust",
@@ -619,7 +619,7 @@ const EN_CORE_QUESTIONS: RubricQuestion[] = [
         id: "lsp-call-hierarchy",
         repo: "zed",
         tabLabel: "LSP call hierarchy",
-        singleTitle: "lsp-call-hierarchy · Core (7)",
+        singleTitle: "Zed · lsp-call-hierarchy · Core (7)",
         items: [
             {
                 lang: "Rust",
@@ -659,7 +659,7 @@ const EN_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "git-sync-job-dispatch",
         repo: "grafana",
         tabLabel: "Git sync jobs",
-        singleTitle: "git-sync-job-dispatch · Extended (5)",
+        singleTitle: "Grafana · git-sync-job-dispatch · Extended (5)",
         items: [
             {
                 lang: "Go",
@@ -690,7 +690,7 @@ const EN_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "alertmanager-config-autosync",
         repo: "grafana",
         tabLabel: "Alertmanager sync",
-        singleTitle: "alertmanager-config-autosync · Extended (5)",
+        singleTitle: "Grafana · alertmanager-config-autosync · Extended (5)",
         items: [
             {
                 lang: "Go",
@@ -719,7 +719,7 @@ const EN_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "scope-annotation-filter",
         repo: "grafana",
         tabLabel: "Scope annotations",
-        singleTitle: "scope-annotation-filter · Extended (5)",
+        singleTitle: "Grafana · scope-annotation-filter · Extended (5)",
         items: [
             {
                 lang: "Go",
@@ -748,7 +748,7 @@ const EN_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "agent-sandbox-isolation",
         repo: "zed",
         tabLabel: "Agent sandbox",
-        singleTitle: "agent-sandbox-isolation · Extended (5)",
+        singleTitle: "Zed · agent-sandbox-isolation · Extended (5)",
         items: [
             {
                 lang: "Rust",
@@ -777,7 +777,7 @@ const EN_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "branch-diff-and-gutter-base",
         repo: "zed",
         tabLabel: "Branch diff & gutter",
-        singleTitle: "branch-diff-and-gutter-base · Extended (5)",
+        singleTitle: "Zed · branch-diff-and-gutter-base · Extended (5)",
         items: [
             {
                 lang: "Rust",
@@ -807,7 +807,7 @@ const EN_EXTENDED_QUESTIONS: RubricQuestion[] = [
         id: "lsp-call-hierarchy",
         repo: "zed",
         tabLabel: "LSP call hierarchy",
-        singleTitle: "lsp-call-hierarchy · Extended (5)",
+        singleTitle: "Zed · lsp-call-hierarchy · Extended (5)",
         items: [
             {
                 lang: "Rust",
@@ -839,14 +839,12 @@ export function getRubricEntries(
     repos: readonly RubricRepo[] = ["grafana"],
 ): Record<RubricTermId, RubricEntry> {
     const allowed = new Set(repos);
-    const hasZed = allowed.has("zed");
-    const hasGrafana = allowed.has("grafana");
+    const uniqueRepos = Array.from(allowed);
+    const singleRepoPrefix = uniqueRepos.length === 1 ? `${uniqueRepos[0] === "grafana" ? "Grafana" : "Zed"} · ` : "";
 
     if (locale === "ko") {
         const coreCriteria =
-            hasGrafana && hasZed
-                ? "답변이 빠뜨릴 수 없는 필수 주 경로·교차 경계(`TS ↔ Go`·다중 Rust 크레이트) 계약·전제 교정 항목으로, 코드 근거 인용까지 모두 충족해야 `Core 완결 (7/7)`입니다."
-                : "답변이 빠뜨릴 수 없는 필수 주 경로·`TS ↔ Go` 계약·전제 교정 항목으로, 코드 근거 인용까지 모두 충족해야 `Core 완결 (7/7)`입니다.";
+            "답변이 빠뜨릴 수 없는 필수 주 경로·계약·전제 교정 항목으로, 코드 근거 인용까지 모두 충족해야 `Core 완결 (7/7)`입니다.";
         return {
             core: {
                 id: "core",
@@ -854,7 +852,7 @@ export function getRubricEntries(
                 titleId: "bench-rubric-core-title",
                 label: "Core",
                 chipLabel: "Core 7",
-                title: "Core · 문항당 7개",
+                title: `${singleRepoPrefix}Core · 문항당 7개`,
                 criteria: coreCriteria,
                 tablistLabel: "벤치마크 문항",
                 sideEffectLabel: "side effect",
@@ -867,7 +865,7 @@ export function getRubricEntries(
                 titleId: "bench-rubric-extended-title",
                 label: "Extended",
                 chipLabel: "Extended 5",
-                title: "Extended · 문항당 5개",
+                title: `${singleRepoPrefix}Extended · 문항당 5개`,
                 criteria:
                     "주 경로에서 생략할 수 있는 분기·실패/재시도·인가·설정 예외 항목으로, 코드 근거 인용 기준으로 `Core 완결 (7/7)`과 별도 채점합니다.",
                 tablistLabel: "벤치마크 문항",
@@ -879,9 +877,7 @@ export function getRubricEntries(
     }
 
     const coreCriteria =
-        hasGrafana && hasZed
-            ? "Required main-path hops, cross-boundary contracts (`TS ↔ Go` and multi-crate `Rust`), and premise checks proven by cited source lines; all `7` must pass for `All-core (7/7)`."
-            : "Required main-path hops, `TS ↔ Go` contracts, and premise checks proven by cited source lines; all `7` must pass for `All-core (7/7)`.";
+        "Required main-path hops, contracts, and premise checks proven by cited source lines; all `7` must pass for `All-core (7/7)`.";
     return {
         core: {
             id: "core",
@@ -889,7 +885,7 @@ export function getRubricEntries(
             titleId: "bench-rubric-core-title",
             label: "Core",
             chipLabel: "Core 7",
-            title: "Core · 7 / question",
+            title: `${singleRepoPrefix}Core · 7 / question`,
             criteria: coreCriteria,
             tablistLabel: "Benchmark questions",
             sideEffectLabel: "side effect",
@@ -902,7 +898,7 @@ export function getRubricEntries(
             titleId: "bench-rubric-extended-title",
             label: "Extended",
             chipLabel: "Extended 5",
-            title: "Extended · 5 / question",
+            title: `${singleRepoPrefix}Extended · 5 / question`,
             criteria:
                 "Optional branch, failure/retry, authorization, and config edge cases graded with source citations separately from `All-core (7/7)`.",
             tablistLabel: "Benchmark questions",

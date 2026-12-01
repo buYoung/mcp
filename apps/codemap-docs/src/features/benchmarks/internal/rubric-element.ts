@@ -276,6 +276,30 @@ class CodemapBenchRubric extends HTMLElement {
         this.#tablistObservers.set(popover, observer);
     }
 
+    #selectRepo(popover: HTMLElement, repo: string): void {
+        const repoBtns = Array.from(popover.querySelectorAll<HTMLButtonElement>("[data-rubric-repo-btn]"));
+        for (const btn of repoBtns) {
+            btn.setAttribute("aria-pressed", btn.dataset.rubricRepoBtn === repo ? "true" : "false");
+        }
+
+        const tabs = Array.from(popover.querySelectorAll<HTMLButtonElement>("[data-rubric-tab]"));
+        const hasRepoMatch = tabs.some((tab) => tab.dataset.rubricTabRepo === repo);
+        for (const tab of tabs) {
+            tab.hidden = hasRepoMatch && tab.dataset.rubricTabRepo !== repo;
+        }
+
+        const firstTab = tabs.find((tab) => !tab.hidden) ?? tabs[0];
+        const targetId = firstTab?.dataset.rubricTab ?? RUBRIC_QUESTION_IDS[0];
+        this.#selectQuestion(popover, targetId, false);
+
+        const tablist = popover.querySelector<HTMLElement>(".bench-rubric-tablist");
+        if (tablist) {
+            tablist.scrollLeft = 0;
+            this.#refreshTablistAffordance(popover, tablist);
+        }
+        popover.scrollTop = 0;
+    }
+
     #applyTriggerScope(popover: HTMLElement, trigger: HTMLButtonElement): void {
         const titleEl = popover.querySelector<HTMLElement>(".bench-rubric-popover-title");
         const defaultTitle = titleEl?.dataset.defaultTitle ?? titleEl?.textContent ?? "";
@@ -292,18 +316,28 @@ class CodemapBenchRubric extends HTMLElement {
             }
         } else {
             popover.dataset.rubricScope = "all";
-            const tabs = Array.from(popover.querySelectorAll<HTMLButtonElement>("[data-rubric-tab]"));
-            const repo = trigger.dataset.rubricRepo;
-            const hasRepoMatch = Boolean(repo && tabs.some((tab) => tab.dataset.rubricTabRepo === repo));
-            for (const tab of tabs) {
-                tab.hidden = hasRepoMatch && tab.dataset.rubricTabRepo !== repo;
-            }
-            const firstTab = tabs.find((tab) => !tab.hidden) ?? tabs[0];
-            const targetId = firstTab?.dataset.rubricTab ?? RUBRIC_QUESTION_IDS[0];
-            this.#selectQuestion(popover, targetId, false);
-            if (tablist) {
-                tablist.scrollLeft = 0;
-                this.#refreshTablistAffordance(popover, tablist);
+            const repoBtns = Array.from(popover.querySelectorAll<HTMLButtonElement>("[data-rubric-repo-btn]"));
+            if (repoBtns.length > 0) {
+                const requestedRepo = trigger.dataset.rubricRepo;
+                const hasRequestedRepo = Boolean(
+                    requestedRepo && repoBtns.some((btn) => btn.dataset.rubricRepoBtn === requestedRepo),
+                );
+                const targetRepo = (hasRequestedRepo ? requestedRepo : repoBtns[0].dataset.rubricRepoBtn) ?? "";
+                this.#selectRepo(popover, targetRepo);
+            } else {
+                const tabs = Array.from(popover.querySelectorAll<HTMLButtonElement>("[data-rubric-tab]"));
+                const repo = trigger.dataset.rubricRepo;
+                const hasRepoMatch = Boolean(repo && tabs.some((tab) => tab.dataset.rubricTabRepo === repo));
+                for (const tab of tabs) {
+                    tab.hidden = hasRepoMatch && tab.dataset.rubricTabRepo !== repo;
+                }
+                const firstTab = tabs.find((tab) => !tab.hidden) ?? tabs[0];
+                const targetId = firstTab?.dataset.rubricTab ?? RUBRIC_QUESTION_IDS[0];
+                this.#selectQuestion(popover, targetId, false);
+                if (tablist) {
+                    tablist.scrollLeft = 0;
+                    this.#refreshTablistAffordance(popover, tablist);
+                }
             }
             if (titleEl) {
                 titleEl.textContent = defaultTitle;
@@ -346,6 +380,23 @@ class CodemapBenchRubric extends HTMLElement {
     }
 
     #bindPopoverTabs(popover: HTMLElement, signal: AbortSignal): void {
+        const repoBtns = Array.from(popover.querySelectorAll<HTMLButtonElement>("[data-rubric-repo-btn]"));
+        for (const btn of repoBtns) {
+            btn.addEventListener(
+                "click",
+                () => {
+                    const repo = btn.dataset.rubricRepoBtn;
+                    if (!repo) return;
+                    this.#selectRepo(popover, repo);
+                    const trigger = this.#activeTrigger.get(popover);
+                    if (trigger && popover.matches(":popover-open")) {
+                        this.#positionPopover(popover, trigger);
+                    }
+                },
+                { signal },
+            );
+        }
+
         const tabs = Array.from(popover.querySelectorAll<HTMLButtonElement>("[data-rubric-tab]"));
         if (tabs.length === 0) return;
 
