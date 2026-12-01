@@ -9,21 +9,14 @@ import { BenchmarkRubricPopover, BenchmarkVersionNav } from "@features/benchmark
 
 For test setup, tool versions, index footprints, and summary charts, see [Benchmarks Summary](/benchmarks/).
 
-## Column guide
+## Metric Notes
 
-- **Fulfilled (`Core` + `Extended`)**:
-  - Counts facts out of `12` per answer (`7` `Core` architecture hops + `5` `Extended` branch/config facts) proven by both explanation and cited source lines.
-  - `Factually correct` also includes `Correct, weak citation`; `Indet.` counts indeterminate judgments.
-  - `All-core (7/7)` counts answers fulfilling all `7` `Core` facts.
-- **Tokens (`k` = `1,000` tokens)**:
-  - `Total tokens` includes cached input re-sent across turns.
-  - `Uncached total` counts cache-miss input (including cache writes) plus output.
-- **Pairwise tests & calls**:
-  - Pairwise `p`-values use a question-stratified permutation test (`8,000` exact permutations per environment; `100,000` seeded Monte Carlo permutations overall; `One-sided p` tests `A > B`).
-  - `Built-in / fallback calls` counts calls per answer outside the MCP server (`0.0` = MCP tools only); `Cited test/gen` counts answers citing a test or generated file at least once.
+- **`Core` + `Extended` (12 facts/answer)**: `7` `Core` architecture hops + `5` `Extended` branch/config facts requiring both explanation and cited source lines (`All-core` = all `7/7` `Core`).
+- **Tokens (`k` = `1,000`)**: `Total tokens` includes cached input re-sent per turn; `Uncached total` is cache-miss input (plus cache writes) and output.
+- **Pairwise `p`-values**: Question-stratified permutation tests (`8,000` exact per environment; `100,000` overall; `One-sided p` tests `A > B`).
+- **Calls & citations**: `Built-in / fallback` counts non-MCP calls per answer (`0.0` = MCP only); `Cited test/gen` counts answers citing a test or generated file.
 
 ## Grafana (`318/324`)
-
 
 ### Overall Pairwise Significance
 
@@ -39,9 +32,7 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -0.36 | 0.2738 | 0.7940 | ×0.91 | ×0.95 |
 | `Graphify 0.9.95` − `rg 15.2.0` | -0.54 | 0.0958 | 0.9643 | ×1.20 | ×1.02 |
 
-
-### Results by Environment
-
+### Per-Environment Results
 
 #### `pi direct (Sol)`
 
@@ -63,6 +54,9 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `zvec-grep 0.2.2` | 1,171k | 1,069k | 936k–1,537k | 1,163k | 1,071k (92.0%) | 93k | 7.6k | 100k | 21.0 (17–28) | 199.1s |
 | `Graphify 0.9.95` | 1,270k | 1,241k | 1,062k–1,522k | 1,262k | 1,158k (91.7%) | 105k | 7.8k | 113k | 23.6 (20–27) | 199.6s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | +0.89 | 0.0860 | 0.0430 | ×1.15 | ×1.28 |
@@ -75,6 +69,7 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -0.33 | 0.5600 | 0.7850 | ×0.85 | ×0.91 |
 | `Graphify 0.9.95` − `rg 15.2.0` | -0.67 | 0.2235 | 0.9596 | ×0.93 | ×1.02 |
 
+</details>
 
 #### `pi codemode (Sol)`
 
@@ -96,6 +91,9 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `rg 15.2.0` | 1,304k | 1,223k | 1,034k–1,820k | 1,297k | 1,203k (92.8%) | 93k | 7.0k | 100k | 25.0 (21–30) | 191.5s |
 | `codebase-memory-mcp 0.12.1` | 1,904k | 1,796k | 1,129k–2,779k | 1,896k | 1,784k (94.1%) | 111k | 8.4k | 120k | 31.7 (19–43) | 272.6s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | +1.33 | 0.0120 | 0.0060 | ×1.16 | ×1.22 |
@@ -108,6 +106,7 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `zvec-grep 0.2.2` − `rg 15.2.0` | +0.47 | 0.5275 | 0.2637 | ×0.93 | ×0.97 |
 | `Graphify 0.9.95` − `rg 15.2.0` | +0.44 | 0.4560 | 0.2280 | ×1.31 | ×1.11 |
 
+</details>
 
 #### `Codex code mode (Sol)`
 
@@ -129,6 +128,9 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `CodeGraph 1.6.2` | 2,095k | 1,901k | 1,639k–2,901k | 2,087k | 1,967k (94.2%) | 121k | 7.6k | 129k | 28.3 (25–35) | 265.3s |
 | `codebase-memory-mcp 0.12.1` | 2,269k | 2,268k | 1,543k–3,443k | 2,259k | 2,133k (94.4%) | 126k | 9.6k | 136k | 32.2 (25–45) | 284.5s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | +0.33 | 0.3800 | 0.1900 | ×1.51 | ×1.32 |
@@ -141,6 +143,7 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -0.08 | 1.0000 | 0.6950 | ×1.06 | ×1.03 |
 | `Graphify 0.9.95` − `rg 15.2.0` | -0.11 | 1.0000 | 0.7750 | ×1.80 | ×1.07 |
 
+</details>
 
 #### `pi direct (Opus)`
 
@@ -162,6 +165,9 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `rg 15.2.0` | 871k | 781k | 567k–1,384k | 862k | 792k (91.8%) | 70k | 8.9k | 79k | 19.0 (12–26) | 97.4s |
 | `zvec-grep 0.2.2` | 780k | 729k | 496k–1,246k | 771k | 699k (90.7%) | 72k | 9.0k | 81k | 14.6 (9–21) | 96.6s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | +1.11 | 0.3172 | 0.1586 | ×0.85 | ×1.02 |
@@ -174,6 +180,7 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -0.33 | 0.7500 | 0.7200 | ×0.90 | ×1.02 |
 | `Graphify 0.9.95` − `rg 15.2.0` | +0.44 | 0.8350 | 0.4175 | ×1.05 | ×1.02 |
 
+</details>
 
 #### `pi codemode (Opus)`
 
@@ -195,6 +202,9 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `zvec-grep 0.2.2` | 552k | 515k | 426k–723k | 543k | 473k (87.1%) | 70k | 8.5k | 78k | 11.7 (9–15) | 88.1s |
 | `CodeGraph 1.6.2` | 691k | 414k | 351k–1,494k | 682k | 605k (88.6%) | 78k | 9.2k | 87k | 12.4 (8–21) | 96.9s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | +2.00 | 0.0185 | 0.0092 | ×1.06 | ×0.97 |
@@ -207,6 +217,7 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -0.44 | 0.7125 | 0.7290 | ×0.79 | ×0.84 |
 | `Graphify 0.9.95` − `rg 15.2.0` | +0.33 | 0.8077 | 0.4039 | ×0.98 | ×0.93 |
 
+</details>
 
 #### `Claude Code (Opus)`
 
@@ -228,6 +239,9 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `zvec-grep 0.2.2` | 762k | 763k | 462k–1,270k | 754k | 687k (91.2%) | 66k | 8.7k | 75k | 14.6 (12–19) | 93.6s |
 | `Graphify 0.9.95` | 600k | 609k | 513k–702k | 591k | 534k (90.4%) | 57k | 9.3k | 66k | 16.3 (14–18) | 101.9s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | -0.44 | 0.7873 | 0.6840 | ×1.09 | ×1.03 |
@@ -240,11 +254,12 @@ For test setup, tool versions, index footprints, and summary charts, see [Benchm
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -0.67 | 0.3420 | 0.9085 | ×1.10 | ×1.01 |
 | `Graphify 0.9.95` − `rg 15.2.0` | -3.67 | 0.0043 | 0.9989 | ×0.87 | ×0.89 |
 
+</details>
 
-### Results by Question and Repetition
+<details>
+<summary>Per-question Run 1–3 breakdown (3 questions)</summary>
 
-
-#### `alertmanager-config-autosync`
+**`alertmanager-config-autosync`**
 
 Traces how the Kubernetes-style API connects to automatic syncing of external Alertmanager configurations.
 
@@ -287,8 +302,7 @@ Traces how the Kubernetes-style API connects to automatic syncing of external Al
 |  | `codemap-search 1.2.0` | 24/36 | 17/21 | 7/15 | 25 | 9 (7+2) · 8 (5+3) · 7 (5+2) | 651k | 80k | 13.0 |
 |  | `zvec-grep 0.2.2` | 22/36 | 15/21 | 7/15 | 23 | 9 (6+3) · 7 (5+2) · 6 (4+2) | 742k | 84k | 27.3 |
 
-
-#### `git-sync-job-dispatch`
+**`git-sync-job-dispatch`**
 
 Traces how Git repository sync jobs are dispatched across the message bus to the executing job handler.
 
@@ -331,8 +345,7 @@ Traces how Git repository sync jobs are dispatched across the message bus to the
 |  | `rg 15.2.0` | 28/36 | 16/21 | 12/15 | 28 | 11 (7+4) · 8 (4+4) · 9 (5+4) | 674k | 81k | 25.0 |
 |  | `Graphify 0.9.95` | 15/36 | 9/21 | 6/15 | 15 | 6 (3+3) · 4 (3+1) · 5 (3+2) | 605k | 63k | 26.7 |
 
-
-#### `scope-annotation-filter`
+**`scope-annotation-filter`**
 
 Traces how dashboard scope filters connect to annotation storage and querying.
 
@@ -375,13 +388,14 @@ Traces how dashboard scope filters connect to annotation storage and querying.
 |  | `codemap-search 1.2.0` | 13/36 | 8/21 | 5/15 | 13 | 6 (4+2) · 7 (4+3) · 0 (0+0) | 751k | 72k | 21.3 |
 |  | `Graphify 0.9.95` | 0/36 | 0/21 | 0/15 | 0 | 0 (0+0) · 0 (0+0) · 0 (0+0) | 539k | 60k | 24.3 |
 
+</details>
 
-### Per-fact fulfillment (`36` rubric items)
+<details>
+<summary>Per-fact breakdown (36 facts)</summary>
 
 Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `pi codemode (Sol)` · `Codex code mode (Sol)` · `pi direct (Opus)` · `pi codemode (Opus)` · `Claude Code (Opus)`) with the total (`sum/18`). Environments with fewer than 3 completed runs show `fulfilled/answers`.
 
-
-#### `alertmanager-config-autosync` (`A1–AE5`)
+**`alertmanager-config-autosync` (`A1–AE5`)**
 
 | Fact ID | Level | `codemap-search 1.2.0` | `CodeGraph 1.6.2` | `codebase-memory-mcp 0.12.1` | `rg 15.2.0` | `zvec-grep 0.2.2` | `Graphify 0.9.95` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -398,8 +412,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `AE4` | Extended | 2·3·0·0·0·0 (5/18) | 2·1·0·0·0·0 (3/18) | 1·0·0·0·0·0/2 (1/17) | 1·1·0·0·0·0 (2/18) | 1·2·2·0·0·0 (5/18) | 2·2·0·0·0·0 (4/18) |
 | `AE5` | Extended | 3·3·3·2·2·1 (14/18) | 3·3·3·3·2·2 (16/18) | 3·3·3·3·2·2/2 (16/17) | 3·2·3·3·2·2 (15/18) | 3·2·2·1·0·1 (9/18) | 2·3·3·0·1·1 (10/18) |
 
-
-#### `git-sync-job-dispatch` (`G1–GE5`)
+**`git-sync-job-dispatch` (`G1–GE5`)**
 
 | Fact ID | Level | `codemap-search 1.2.0` | `CodeGraph 1.6.2` | `codebase-memory-mcp 0.12.1` | `rg 15.2.0` | `zvec-grep 0.2.2` | `Graphify 0.9.95` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -416,8 +429,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `GE4` | Extended | 3·3·2·0·3·3 (14/18) | 3·3·2·3·2·3 (16/18) | 0·0·0·2·1·3 (6/18) | 3·2·3·2·1·1 (12/18) | 3·3·3·2·3·2 (16/18) | 2·3·2·3·1·0 (11/18) |
 | `GE5` | Extended | 3·2·1·0·1·1 (8/18) | 2·1·2·0·0·1 (6/18) | 0·1·2·0·0·0 (3/18) | 2·0·1·0·0·2 (5/18) | 0·1·0·0·1·1 (3/18) | 0·0·0·1·0·1 (2/18) |
 
-
-#### `scope-annotation-filter` (`B1–BE5`)
+**`scope-annotation-filter` (`B1–BE5`)**
 
 | Fact ID | Level | `codemap-search 1.2.0` | `CodeGraph 1.6.2` | `codebase-memory-mcp 0.12.1` | `rg 15.2.0` | `zvec-grep 0.2.2` | `Graphify 0.9.95` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -434,8 +446,10 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `BE4` | Extended | 3·3·3·2·3·2 (16/18) | 3·3·3·2·3·3 (17/18) | 3·3·3·3·2·3 (17/18) | 3·3·3·2·2·3 (16/18) | 0/0·2/2·2/2·2·3·3 (12/13) | 3·3·3·3·3·0 (15/18) |
 | `BE5` | Extended | 0·0·0·0·0·0 (0/18) | 0·0·0·0·0·0 (0/18) | 0·0·0·0·0·0 (0/18) | 0·0·0·0·0·0 (0/18) | 0/0·0/2·0/2·0·0·0 (0/13) | 0·0·0·0·0·0 (0/18) |
 
+</details>
 
-### Tool Calls and Citations
+<details>
+<summary>Subtool calls and citations</summary>
 
 | Environment | Tool | Total calls / ans | Dispatched / ans | Rejected (sum) | Errors (sum) | Built-in / fallback calls / ans | Per-subtool calls / ans |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -515,8 +529,9 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 |  | `zvec-grep 0.2.2` | 16.0 (144) | 22.2 | 2.8 (25) | 5,125 | 3 |
 |  | `Graphify 0.9.95` | 24.4 (220) | 24.8 | 3.8 (34) | 5,903 | 1 |
 
-## Zed (`323/324`)
+</details>
 
+## Zed (`323/324`)
 
 ### Overall Pairwise Significance
 
@@ -532,9 +547,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -0.43 | 0.0451 | 0.9854 | ×0.84 | ×0.91 |
 | `Graphify 0.9.95` − `rg 15.2.0` | -0.23 | 0.2678 | 0.9025 | ×1.00 | ×0.97 |
 
-
-### Results by Environment
-
+### Per-Environment Results
 
 #### `pi direct (Sol)`
 
@@ -556,6 +569,9 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `codebase-memory-mcp 0.12.1` | 887k | 883k | 623k–1,194k | 878k | 786k (89.5%) | 92k | 8.4k | 101k | 19.4 (17–22) | 218.6s |
 | `zvec-grep 0.2.2` | 771k | 677k | 538k–1,181k | 765k | 689k (90.1%) | 75k | 6.3k | 82k | 17.3 (13–24) | 162.2s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | +0.33 | 0.5960 | 0.2980 | ×1.41 | ×1.42 |
@@ -568,6 +584,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -1.00 | 0.0505 | 0.9941 | ×1.07 | ×0.96 |
 | `Graphify 0.9.95` − `rg 15.2.0` | +0.00 | 1.0000 | 0.6122 | ×1.46 | ×1.14 |
 
+</details>
 
 #### `pi codemode (Sol)`
 
@@ -589,6 +606,9 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `codebase-memory-mcp 0.12.1` | 1,190k | 1,096k | 1,001k–1,549k | 1,183k | 1,081k (91.4%) | 102k | 6.3k | 109k | 23.7 (20–29) | 184.9s |
 | `CodeGraph 1.6.2` | 2,072k | 1,975k | 1,197k–2,918k | 2,066k | 1,966k (95.2%) | 100k | 6.1k | 106k | 33.9 (24–41) | 208.2s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | -0.22 | 0.8040 | 0.7760 | ×1.55 | ×1.23 |
@@ -601,6 +621,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -0.11 | 1.0000 | 0.7435 | ×0.99 | ×0.93 |
 | `Graphify 0.9.95` − `rg 15.2.0` | +0.31 | 0.5690 | 0.5000 | ×1.05 | ×1.03 |
 
+</details>
 
 #### `Codex code mode (Sol)`
 
@@ -622,6 +643,9 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `codebase-memory-mcp 0.12.1` | 1,856k | 1,729k | 1,063k–2,655k | 1,848k | 1,732k (93.7%) | 117k | 7.8k | 124k | 29.9 (22–37) | 214.9s |
 | `CodeGraph 1.6.2` | 2,099k | 2,034k | 1,142k–3,699k | 2,092k | 1,976k (94.5%) | 116k | 7.7k | 123k | 29.9 (22–38) | 219.9s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | +0.78 | 0.1400 | 0.0700 | ×1.47 | ×1.26 |
@@ -634,6 +658,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `zvec-grep 0.2.2` − `rg 15.2.0` | +0.33 | 0.6065 | 0.3033 | ×1.03 | ×1.00 |
 | `Graphify 0.9.95` − `rg 15.2.0` | +0.22 | 0.8475 | 0.4238 | ×1.54 | ×1.07 |
 
+</details>
 
 #### `pi direct (Opus)`
 
@@ -655,6 +680,9 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `CodeGraph 1.6.2` | 981k | 731k | 507k–2,086k | 970k | 882k (90.9%) | 89k | 10.5k | 99k | 14.6 (10–21) | 107.5s |
 | `zvec-grep 0.2.2` | 1,197k | 1,074k | 783k–1,908k | 1,185k | 1,100k (92.8%) | 86k | 11.8k | 97k | 17.6 (14–22) | 128.5s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | +0.67 | 0.4735 | 0.2367 | ×0.76 | ×0.90 |
@@ -667,6 +695,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -1.33 | 0.0628 | 0.9874 | ×0.87 | ×0.96 |
 | `Graphify 0.9.95` − `rg 15.2.0` | -0.67 | 0.3800 | 0.8930 | ×0.70 | ×0.86 |
 
+</details>
 
 #### `pi codemode (Opus)`
 
@@ -688,6 +717,9 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `zvec-grep 0.2.2` | 708k | 763k | 443k–966k | 697k | 620k (88.9%) | 77k | 11.6k | 89k | 14.0 (10–17) | 117.0s |
 | `CodeGraph 1.6.2` | 1,103k | 1,131k | 455k–1,825k | 1,092k | 981k (89.9%) | 110k | 11.3k | 122k | 14.3 (10–19) | 116.6s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | +1.00 | 0.2480 | 0.1240 | ×0.98 | ×1.00 |
@@ -700,6 +732,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `zvec-grep 0.2.2` − `rg 15.2.0` | -0.56 | 0.4540 | 0.8712 | ×0.73 | ×0.86 |
 | `Graphify 0.9.95` − `rg 15.2.0` | -0.22 | 0.8698 | 0.6905 | ×0.92 | ×0.95 |
 
+</details>
 
 #### `Claude Code (Opus)`
 
@@ -721,6 +754,9 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `Graphify 0.9.95` | 1,170k | 835k | 593k–2,713k | 1,158k | 1,075k (92.8%) | 83k | 12.1k | 95k | 21.3 (17–30) | 133.1s |
 | `CodeGraph 1.6.2` | 1,021k | 1,080k | 648k–1,493k | 1,011k | 914k (90.4%) | 97k | 9.7k | 107k | 14.9 (11–19) | 105.5s |
 
+<details>
+<summary>Pairwise p-values</summary>
+
 | Pairwise comparison | Fulfilled diff / ans | Two-sided `p` | One-sided `p` | Total token ratio | Uncached total ratio |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `codemap-search 1.2.0` − `rg 15.2.0` | -0.11 | 1.0000 | 0.7155 | ×0.65 | ×0.77 |
@@ -733,11 +769,12 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `zvec-grep 0.2.2` − `rg 15.2.0` | +0.11 | 1.0000 | 0.5000 | ×0.57 | ×0.77 |
 | `Graphify 0.9.95` − `rg 15.2.0` | -0.89 | 0.0722 | 0.9919 | ×0.70 | ×0.81 |
 
+</details>
 
-### Results by Question and Repetition
+<details>
+<summary>Per-question Run 1–3 breakdown (3 questions)</summary>
 
-
-#### `agent-sandbox-isolation`
+**`agent-sandbox-isolation`**
 
 Traces how agent terminal commands and external HTTP fetch requests isolate file writes and network access with sandbox permission escalation.
 
@@ -780,8 +817,7 @@ Traces how agent terminal commands and external HTTP fetch requests isolate file
 |  | `Graphify 0.9.95` | 15/36 | 10/21 | 5/15 | 16 | 6 (3+3) · 4 (4+0) · 5 (3+2) | 1,931k | 138k | 34.7 |
 |  | `CodeGraph 1.6.2` | 12/36 | 5/21 | 7/15 | 12 | 4 (1+3) · 5 (2+3) · 3 (2+1) | 1,107k | 126k | 16.7 |
 
-
-#### `branch-diff-and-gutter-base`
+**`branch-diff-and-gutter-base`**
 
 Traces how branch-base comparisons in the Git panel and diff view merge committed and working-tree changes through editor gutter diffs.
 
@@ -824,8 +860,7 @@ Traces how branch-base comparisons in the Git panel and diff view merge committe
 |  | `codebase-memory-mcp 0.12.1` | 16/36 | 9/21 | 7/15 | 16 | 4 (2+2) · 6 (3+3) · 6 (4+2) | 1,559k | 94k | 43.7 |
 |  | `CodeGraph 1.6.2` | 14/36 | 10/21 | 4/15 | 14 | 5 (4+1) · 4 (2+2) · 5 (4+1) | 1,116k | 112k | 23.0 |
 
-
-#### `lsp-call-hierarchy`
+**`lsp-call-hierarchy`**
 
 Traces how editor call hierarchy queries prepare, switch direction, expand step by step, preview, and proxy to remote language servers.
 
@@ -868,13 +903,14 @@ Traces how editor call hierarchy queries prepare, switch direction, expand step 
 |  | `CodeGraph 1.6.2` | 24/36 | 14/21 | 10/15 | 25 | 8 (4+4) · 9 (6+3) · 7 (4+3) | 839k | 83k | 23.7 |
 |  | `Graphify 0.9.95` | 23/36 | 13/21 | 10/15 | 23 | 8 (5+3) · 8 (4+4) · 7 (4+3) | 827k | 75k | 36.0 |
 
+</details>
 
-### Per-fact fulfillment (`36` rubric items)
+<details>
+<summary>Per-fact breakdown (36 facts)</summary>
 
 Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `pi codemode (Sol)` · `Codex code mode (Sol)` · `pi direct (Opus)` · `pi codemode (Opus)` · `Claude Code (Opus)`) with the total (`sum/18`). Environments with fewer than 3 completed runs show `fulfilled/answers`.
 
-
-#### `agent-sandbox-isolation` (`S1–SE5`)
+**`agent-sandbox-isolation` (`S1–SE5`)**
 
 | Fact ID | Level | `codemap-search 1.2.0` | `rg 15.2.0` | `Graphify 0.9.95` | `zvec-grep 0.2.2` | `codebase-memory-mcp 0.12.1` | `CodeGraph 1.6.2` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -891,8 +927,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `SE4` | Extended | 2·0·1·3·3·3 (12/18) | 2·2·0·2·2·0 (8/18) | 2·2·1·3·2·2 (12/18) | 2·0·0·3·3·3 (11/18) | 1·2·3·2·2·3 (13/18) | 2·1·1·3·3·2 (12/18) |
 | `SE5` | Extended | 1·1·0·0·0·0 (2/18) | 2·2·2·2·1·1 (10/18) | 0·0·0·0·0·0 (0/18) | 1·3·3·1·0·0 (8/18) | 2·0·0·1·0·0 (3/18) | 0·0·0·0·0·0 (0/18) |
 
-
-#### `branch-diff-and-gutter-base` (`B1–BE5`)
+**`branch-diff-and-gutter-base` (`B1–BE5`)**
 
 | Fact ID | Level | `codemap-search 1.2.0` | `rg 15.2.0` | `Graphify 0.9.95` | `zvec-grep 0.2.2` | `codebase-memory-mcp 0.12.1` | `CodeGraph 1.6.2` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -909,8 +944,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `BE4` | Extended | 2·1·2·0·1·0 (6/18) | 0·1·0·1·2·1 (5/18) | 0·0/2·1·0·0·0 (1/17) | 0·1·2·0·0·2 (5/18) | 0·0·1·0·2·0 (3/18) | 0·0·3·0·0·1 (4/18) |
 | `BE5` | Extended | 0·0·0·0·0·0 (0/18) | 0·0·0·0·0·0 (0/18) | 0·0/2·0·0·0·0 (0/17) | 0·0·0·0·0·0 (0/18) | 0·0·0·0·0·0 (0/18) | 0·0·0·0·0·0 (0/18) |
 
-
-#### `lsp-call-hierarchy` (`C1–CE5`)
+**`lsp-call-hierarchy` (`C1–CE5`)**
 
 | Fact ID | Level | `codemap-search 1.2.0` | `rg 15.2.0` | `Graphify 0.9.95` | `zvec-grep 0.2.2` | `codebase-memory-mcp 0.12.1` | `CodeGraph 1.6.2` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -927,8 +961,10 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 | `CE4` | Extended | 3·3·3·3·3·3 (18/18) | 3·3·3·3·3·3 (18/18) | 3·3·3·3·3·3 (18/18) | 3·3·3·3·3·3 (18/18) | 3·3·3·3·3·3 (18/18) | 3·3·3·3·3·3 (18/18) |
 | `CE5` | Extended | 0·0·0·2·2·2 (6/18) | 0·0·0·2·3·0 (5/18) | 0·0·0·2·2·1 (5/18) | 0·1·0·2·2·2 (7/18) | 0·0·0·2·3·2 (7/18) | 0·0·0·2·2·2 (6/18) |
 
+</details>
 
-### Tool Calls and Citations
+<details>
+<summary>Subtool calls and citations</summary>
 
 | Environment | Tool | Total calls / ans | Dispatched / ans | Rejected (sum) | Errors (sum) | Built-in / fallback calls / ans | Per-subtool calls / ans |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -1007,5 +1043,7 @@ Each cell shows fulfilled runs across the 6 environments (`pi direct (Sol)` · `
 |  | `codebase-memory-mcp 0.12.1` | 15.0 (135) | 41.4 | 0.9 (8) | 8,059 | 1 |
 |  | `Graphify 0.9.95` | 23.9 (215) | 32.7 | 1.0 (9) | 7,830 | 0 |
 |  | `CodeGraph 1.6.2` | 30.1 (271) | 31.2 | 1.0 (9) | 7,551 | 0 |
+
+</details>
 
 <BenchmarkRubricPopover locale="en" repos={["grafana", "zed"]} />

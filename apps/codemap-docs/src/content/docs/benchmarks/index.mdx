@@ -7,128 +7,91 @@ import { BenchmarkLineCharts, BenchmarkRubricPopover, BenchmarkVersionNav } from
 
 <BenchmarkVersionNav locale="en" version="v1-2-0" page="summary" />
 
-## Test Setup
+Six tools (`codemap-search 1.2.0`, `rg 15.2.0`, and four open-source MCP servers) answered `3` multi-hop architecture questions × `3` runs across `6` client/model environments on [grafana/grafana](https://github.com/grafana/grafana) (TypeScript·Go) and [zed-industries/zed](https://github.com/zed-industries/zed) (Rust) (`641/648` validated). A blind grader (`gpt-6.2-astra`) scored each answer on `12` required facts (`7` `Core` + `5` `Extended`).
 
-On read-only checkouts of [grafana/grafana](https://github.com/grafana/grafana) (TypeScript and Go) and [zed-industries/zed](https://github.com/zed-industries/zed) (Rust), `gpt-6.2-sol` and `claude-opus-5-5` (`medium`) answered `3` multi-hop architecture questions per repository `3` times per tool across `6` client/model environments (`648` planned answers, `641` validated: `318/324` on Grafana and `323/324` on Zed). A blind grader (`gpt-6.2-astra`, `high`) checked each answer against `12` required facts (`7` `Core` + `5` `Extended`).
+## Results
 
-### Questions and expected routes
-
-#### Grafana (TypeScript & Go)
-
-- **`git-sync-job-dispatch`**
-  - **Question**: "Trace every segment of the message-bus path from creating a Git repository sync job to dispatching it to the worker that runs it."
-  - **Expected route (`Core` `7` · `Extended` `5`)**: Sync requests from the UI, controller, or webhook persist a job resource on the API server rather than queuing in memory; after KV commit, a NATS watch notification triggers the job informer queue-group subscription, enqueues the job in the driver queue, claims it, and dispatches it to the sync worker. Extended facts cover degraded start with relist fallback, dual host wiring, ignoring live update notifications, best-effort publish failures, and claim retry/cooldown handling.
-- **`alertmanager-config-autosync`**
-  - **Question**: "Trace every segment connecting the Kubernetes-style API to automatic syncing of external Alertmanager configuration."
-  - **Expected route (`Core` `7` · `Extended` `5`)**: The settings UI reads and JSON-patches the singleton configuration resource, admission validation checks the target datasource, periodic polling pre-processing fetches external Alertmanager configuration over datasource proxy HTTP, persists it, and writes sync conditions back to resource status for the UI. Extended facts cover authorization restrictions, `MergeCommitted` termination, blocking manual imports (`409`) while active, management-mode branching, and failure reason / `404` classification.
-- **`scope-annotation-filter`**
-  - **Question**: "Trace every segment connecting dashboard scope filters to saving and querying dashboard annotations."
-  - **Expected route (`Core` `7` · `Extended` `5`)**: Scope names extracted from the scope-filter toggle and dashboard scope variable flow through three entry points—datasource queries, panel-context create/update, and the annotation list panel—into the Kubernetes-style annotation client's query parameters and request body, reaching the annotation app's custom search route and store-backend filtering. Extended facts cover `max_scope_count` validation, legacy alert-annotation merging, default backend behavior, `scopesMatchAny` fallback, and Graphite event reuse.
-
-#### Zed (Rust)
-
-- **`agent-sandbox-isolation`**
-  - **Question**: "Trace how agent terminal commands and external requests isolate file writes and network access with a sandbox and escalate permissions."
-  - **Expected route (`Core` `7` · `Extended` `5`)**: Sandboxing gates terminal tool variants, derives default writable roots from project worktrees while protecting `.git` metadata, checks thread and persistent grants with DB persistence, wraps commands through OS backends (Seatbelt, Bubblewrap, WSL), runs an in-process HTTP proxy returning `511` only on policy denials, blocks private/loopback IPs across proxy and `FetchTool` redirects, and requires explicit fallback approval instead of silently running unsandboxed. Extended facts cover canonical path/FD pinning, inverted settings storage, single-file worktree handling, `unsandboxed_floor`, and setuid `bwrap` rejection / status UI separation.
-- **`branch-diff-and-gutter-base`**
-  - **Question**: "Trace how the Git panel and diff view compare a base branch with current work all the way through editor gutter indicators."
-  - **Expected route (`Core` `7` · `Extended` `5`)**: `GitPanel` lazily creates `DiffBufferList` only in branch mode, resolves `picked` vs default base and follows active `BranchDiff` tabs, refreshes on `GitStoreEvent` before emitting `FileListChanged`, runs parallel `MergeBase` and `MergeBaseWithWorktree` tree diffs, merges working-tree status into per-file `BufferDiff`s for `DiffMultibuffer`, protects shared `display_diff` lists when switching base in the `BranchDiff` toolbar, and wires global `GitDiffBaseSetting` through `GitStore::open_display_diff` into editor gutter diffs. Extended facts cover reload error suppression, `ProjectDiff` fallback / display-diff sharing, `BranchDiffAddon` header status override, deleted-then-recreated file reconciliation, and `set_diff_base` cache reset.
-- **`lsp-call-hierarchy`**
-  - **Question**: "Trace how the editor queries a function's call hierarchy, toggles direction, expands step by step, navigates, and handles remote language servers."
-  - **Expected route (`Core` `7` · `Extended` `5`)**: The LSP client negotiates dynamic `prepareCallHierarchy` registration, actions open `CallHierarchyView` while saving scroll state, `fetch_root` fans out and deduplicates `CallHierarchyItem`s, follow-up incoming/outgoing requests target only the originating `server_id` while preserving opaque `data`, remote projects proxy all three requests over proto/RPC to the host `LspStore`, `Picker` actions drill down/up via `root_stack` or flip direction, and selection previews highlight rows before confirm jump or dismiss restore. Extended facts cover empty-hierarchy retry on server registration, cross-file preview skip, dedup keys, remote missing-`server_id` errors, and external modal dismissal restore.
-
-### Compared tools and pinned versions
-
-| Tool & version | Upstream project / package | Pinned commit | Tools used |
-| --- | --- | --- | --- |
-| `codemap-search 1.2.0` | [buYoung/mcp](https://github.com/buYoung/mcp) (`codemap-search`) | `466de4b0a` | `codemap-search` tools only ([Jev filter](/configuration/#jev-filter) off) |
-| `CodeGraph 1.6.2` | [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) (npm `@colbymchenry/codegraph`) | `6560052a` | `CodeGraph` + extra tools (`grep`, `read`, `find`, `ls`, `shell`) |
-| `codebase-memory-mcp 0.12.1` | [DeusData/codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | `a7158ac2` | `codebase-memory-mcp` + extra tools (`read`, `shell`) |
-| `rg 15.2.0` (baseline) | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | `e89fff89` | Built-in tools only (`rg`, `read`, `grep`, `find`, `ls`, `shell`; no MCP) |
-| `zvec-grep 0.2.2` | [zvec-ai/zvec-grep](https://github.com/zvec-ai/zvec-grep) (npm `@zvec/zvec-grep`) | `b1a9148e` | `zvec-grep` + extra tools (`read`, `grep`, `find`, `ls`, `shell`) |
-| `Graphify 0.9.95` | [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify) (PyPI `graphifyy`) | `92741d16` | `Graphify` + extra tools (`read`, `grep`, `find`, `ls`, `shell`) |
-| `Serena 2.1.0` (excluded) | [oraios/serena](https://github.com/oraios/serena) (PyPI `serena-agent`) | `5e4f5cd1` | Go/TypeScript/Rust LSP MCP (excluded before run) |
-
-### Agent clients, models, and execution environments
-
-| Component / Environment | Pinned version & details |
-| --- | --- |
-| Grafana codebase | [grafana/grafana](https://github.com/grafana/grafana) commit `c0a598f5a49abf2014f67e806075d8ad267c9efb`, `2026-10-26`, `24,115` tracked TypeScript and Go files |
-| Zed codebase | [zed-industries/zed](https://github.com/zed-industries/zed) commit `985bbf42e684ef5b5a9312a6abf075aeafbaf5b9`, `2026-11-11`, `4,404` tracked files (Rust workspace) |
-| Solver models | `gpt-6.2-sol` (`medium`) and `claude-opus-5-5` (`medium`), `3` independent runs per question per tool/environment |
-| Blind grader model | `gpt-6.2-astra` (`high`), no tools or repository access; checks `12` required facts per question |
-| `pi direct (Sol / Opus)` | `pi 1.7.0` + `@buyong/pi-mcp-adapter`; turn-by-turn MCP calls plus repo-confined `read`, `grep`, `find`, `ls` (no `bash`) |
-| `pi codemode (Sol / Opus)` | `pi 1.7.0` + `@buyong/pi-mcp-adapter` + QuickJS `codemode`; runs JS to batch and filter calls (`10k`-token per-call output cap) |
-| `Codex code mode (Sol)` | `Codex CLI 0.172.0`; runs JS `exec`/`wait` cells calling MCP tools and a repo-confined read-only shell |
-| `Claude Code (Opus)` | `Claude Code 2.1.332`; headless MCP calls plus repo-confined `Read`, `Grep`, `Glob`, `Bash` |
-
-### Index footprint and build time
-
-#### Grafana
-
-| Tool | Indexed files / graph entities | Index disk size | Index build time |
-| --- | --- | --- | ---: |
-| `codemap-search 1.2.0` | `19,757` files | `138.08 MiB` | `13.30 s` |
-| `codebase-memory-mcp 0.12.1` | `525,952` nodes, `1,562,204` edges (`1,859` files unindexed) | `1,916.89 MiB` | `39.53 s` |
-| `CodeGraph 1.6.2` | `17,094` files (`314,436` nodes, `1,035,428` edges) | `1,194.31 MiB` | `101.65 s` |
-| `zvec-grep 0.2.2` | `22,642` files (`175,403` entities) | `961.72 MiB` (`+ 31.96 MiB` model cache) | `164.85 s` |
-| `Graphify 0.9.95` | `19,823` AST-scanned / `17,361` graphed files (`160,008` nodes, `867,900` edges) | `607.40 MiB` | `324.75 s` |
-| `rg 15.2.0` (baseline) | None (live disk search) | `0 MiB` | `0 s` |
-
-#### Zed
-
-| Tool | Indexed files / graph entities | Index disk size | Index build time |
-| --- | --- | --- | ---: |
-| `codemap-search 1.2.0` | `2,902` files | `56.92 MiB` | `9.91 s` |
-| `codebase-memory-mcp 0.12.1` | `122,996` nodes, `902,067` edges (`716` files unindexed) | `737.18 MiB` | `14.66 s` |
-| `CodeGraph 1.6.2` | `2,189` files (`101,668` nodes, `516,991` edges) | `512.93 MiB` | `41.77 s` |
-| `zvec-grep 0.2.2` | `3,954` files (`85,939` entities) | `603.61 MiB` (`+ 31.96 MiB` model cache) | `110.36 s` |
-| `Graphify 0.9.95` | `2,917` AST-scanned / `2,551` graphed files (`105,678` nodes, `333,366` edges) | `335.63 MiB` | `97.15 s` |
-| `rg 15.2.0` (baseline) | None (live disk search) | `0 MiB` | `0 s` |
-
-## Summary
-
-### Grafana (`318/324` validated)
+### Grafana (`318/324`)
 
 <BenchmarkLineCharts locale="en" version="v1-2-0" repo="grafana" includePopover={false} />
 
-| Tool | Answers | Fulfilled | Fulfilled % | Core | Extended | All-core (7/7) | Mean total tokens | Mean uncached total | Mean calls | Built-in / fallback | Cited test/gen |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `codemap-search 1.2.0` | 54 | 526/648 | 81.2% | 328/378 | 198/270 | 30/54 (55.6%) | 1,188k | 112k | 50.7 | 0.0 | 12 |
-| `CodeGraph 1.6.2` | 54 | 482/648 | 74.4% | 293/378 | 189/270 | 12/54 (22.2%) | 1,480k | 120k | 44.7 | 19.6 | 27 |
-| `codebase-memory-mcp 0.12.1` | 53/54* | 472/636 | 74.2% | 299/371 | 173/265 | 13/53 (24.5%) | 1,456k | 105k | 99.3 | 18.3 | 33 |
-| `rg 15.2.0` | 54 | 479/648 | 73.9% | 296/378 | 183/270 | 15/54 (27.8%) | 1,021k | 96k | 71.2 | 71.0 | 35 |
-| `zvec-grep 0.2.2` | 49/54* | 417/588 | 70.9% | 262/343 | 155/245 | 13/49 (26.5%) | 931k | 91k | 48.2 | 44.1 | 31 |
-| `Graphify 0.9.95` | 54 | 450/648 | 69.4% | 287/378 | 163/270 | 15/54 (27.8%) | 1,221k | 98k | 82.0 | 22.7 | 33 |
+| Tool | Fulfilled | Core | Extended | All-core (7/7) | Tokens (uncached) | Calls (fallback) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `codemap-search 1.2.0` | 81.2% (526/648) | 328/378 | 198/270 | 30/54 (55.6%) | 1,188k (112k) | 50.7 (0.0) |
+| `CodeGraph 1.6.2` | 74.4% (482/648) | 293/378 | 189/270 | 12/54 (22.2%) | 1,480k (120k) | 44.7 (19.6) |
+| `codebase-memory-mcp 0.12.1` | 74.2%* (472/636) | 299/371 | 173/265 | 13/53 (24.5%) | 1,456k (105k) | 99.3 (18.3) |
+| `rg 15.2.0` | 73.9% (479/648) | 296/378 | 183/270 | 15/54 (27.8%) | 1,021k (96k) | 71.2 (71.0) |
+| `zvec-grep 0.2.2` | 70.9%* (417/588) | 262/343 | 155/245 | 13/49 (26.5%) | 931k (91k) | 48.2 (44.1) |
+| `Graphify 0.9.95` | 69.4% (450/648) | 287/378 | 163/270 | 15/54 (27.8%) | 1,221k (98k) | 82.0 (22.7) |
 
-- **Statistical significance (`p < 0.05`, question-stratified permutation test, `100,000` seeded permutations)**:
-  - `codemap-search 1.2.0` ranked `#1` overall (`81.2%`, `30/54` all-core answers) and scored significantly higher than all `5` other tools (`rg` `p = 0.0016`, `CodeGraph` `p = 0.0018`, `codebase-memory-mcp` `p = 0.0012`, `zvec-grep` `p = 0.0000`, `Graphify` `p = 0.0000`).
-  - None of the other `4` open-source MCP servers significantly outperformed `rg 15.2.0` overall (`p >= 0.0958`).
-- **Run notes**:
-  - `codemap-search 1.2.0` completed all `54/54` answers using its own MCP tools only (`0.0` built-in/fallback calls, `0` indeterminate judgments, `12/54` citing test/generated files vs `27–35` for other tools).
-  - `*` `zvec-grep 0.2.2` crashed `5` times with `SIGSEGV` (`49/54` completed: `6/9` in `pi direct (Sol)`, `8/9` in `pi codemode (Sol)`, `8/9` in `Codex code mode (Sol)`). `codebase-memory-mcp 0.12.1` had `1` invalid boundary violation in `Claude Code (Opus)` (`53/54` completed).
+- `codemap-search 1.2.0` beat all `5` other tools at two-sided `p <= 0.0018`; none of the other `4` MCP servers beat `rg` (`p >= 0.0958`).
+- `*` Incomplete runs: `zvec-grep` `49/54` (`5` `SIGSEGV` crashes), `codebase-memory-mcp` `53/54` (`1` invalid run).
 
-### Zed (`323/324` validated)
+### Zed (`323/324`)
 
 <BenchmarkLineCharts locale="en" version="v1-2-0" repo="zed" includePopover={false} />
 
-| Tool | Answers | Fulfilled | Fulfilled % | Core | Extended | All-core (7/7) | Mean total tokens | Mean uncached total | Mean calls | Built-in / fallback | Cited test/gen |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `codemap-search 1.2.0` | 54 | 404/648 | 62.3% | 264/378 | 140/270 | 1/54 (1.9%) | 1,178k | 111k | 56.8 | 0.0 | 0 |
-| `rg 15.2.0` | 54 | 382/648 | 59.0% | 242/378 | 140/270 | 0/54 (0.0%) | 1,116k | 102k | 65.6 | 65.4 | 10 |
-| `Graphify 0.9.95` | 53/54* | 363/636 | 57.1% | 235/371 | 128/265 | 0/53 (0.0%) | 1,118k | 99k | 66.5 | 15.4 | 12 |
-| `zvec-grep 0.2.2` | 54 | 359/648 | 55.4% | 227/378 | 132/270 | 0/54 (0.0%) | 936k | 93k | 47.4 | 44.6 | 17 |
-| `codebase-memory-mcp 0.12.1` | 54 | 359/648 | 55.4% | 225/378 | 134/270 | 0/54 (0.0%) | 1,386k | 106k | 81.1 | 13.6 | 11 |
-| `CodeGraph 1.6.2` | 54 | 346/648 | 53.4% | 224/378 | 122/270 | 0/54 (0.0%) | 1,418k | 124k | 37.0 | 14.4 | 8 |
+| Tool | Fulfilled | Core | Extended | All-core (7/7) | Tokens (uncached) | Calls (fallback) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `codemap-search 1.2.0` | 62.3% (404/648) | 264/378 | 140/270 | 1/54 (1.9%) | 1,178k (111k) | 56.8 (0.0) |
+| `rg 15.2.0` | 59.0% (382/648) | 242/378 | 140/270 | 0/54 (0.0%) | 1,116k (102k) | 65.6 (65.4) |
+| `Graphify 0.9.95` | 57.1%* (363/636) | 235/371 | 128/265 | 0/53 (0.0%) | 1,118k (99k) | 66.5 (15.4) |
+| `zvec-grep 0.2.2` | 55.4% (359/648) | 227/378 | 132/270 | 0/54 (0.0%) | 936k (93k) | 47.4 (44.6) |
+| `codebase-memory-mcp 0.12.1` | 55.4% (359/648) | 225/378 | 134/270 | 0/54 (0.0%) | 1,386k (106k) | 81.1 (13.6) |
+| `CodeGraph 1.6.2` | 53.4% (346/648) | 224/378 | 122/270 | 0/54 (0.0%) | 1,418k (124k) | 37.0 (14.4) |
 
-- **Statistical significance (`p < 0.05`, question-stratified permutation test, `100,000` seeded permutations)**:
-  - `codemap-search 1.2.0` ranked `#1` overall (`62.3%`, sole tool with an all-core answer `1/54`) and scored significantly higher than all `4` open-source MCP servers (`CodeGraph` `p = 0.0000`, `zvec-grep` `p = 0.0002`, `codebase-memory-mcp` `p = 0.0005`, `Graphify` `p = 0.0026`).
-  - Against `rg 15.2.0`, `codemap-search 1.2.0` led by `+0.41` facts/answer (`two-sided p = 0.0787`, `one-sided p = 0.0386`).
-  - None of the other `4` open-source MCP servers outperformed `rg 15.2.0`; `CodeGraph` (`p = 0.0037`) and `zvec-grep` (`p = 0.0451`) scored significantly below `rg`.
-- **Run notes**:
-  - `codemap-search 1.2.0` completed all `54/54` answers using its own MCP tools only (`0.0` built-in/fallback calls, `0` answers citing test or generated files, `0` indeterminate judgments).
-  - `*` `Graphify 0.9.95` had `1` unmatched cancellation in `pi codemode (Sol)` (`53/54` completed). Two runs in `pi direct (Sol)` (`1` `rg`, `1` `CodeGraph`) recorded `lower_bound` token usage after transient provider auto-retries; all `108/108` `codemap-search` runs had complete token accounting.
+- `codemap-search 1.2.0` beat all `4` other MCP servers at two-sided `p <= 0.0026` and led `rg` by `+0.41` facts/answer (two-sided `p = 0.0787` / one-sided `p = 0.0386`).
+- `*` Incomplete runs: `Graphify` `53/54` (`1` cancelled run).
 
-See [Detailed Results](/benchmarks/details/) for all `6` environments per repository, `k`-unit token distributions, pairwise `p`-values, per-question/per-fact breakdowns, and subtool call tables.
+See [Detailed Results](/benchmarks/details/) for per-environment tables, token distributions, pairwise `p`-values, per-question/per-fact breakdowns, and subtool calls.
+
+## Index Footprint
+
+| Tool | Grafana (size / build) | Zed (size / build) |
+| --- | ---: | ---: |
+| `codemap-search 1.2.0` | 138 MiB / 13.3 s | 57 MiB / 9.9 s |
+| `codebase-memory-mcp 0.12.1` | 1,917 MiB / 39.5 s | 737 MiB / 14.7 s |
+| `CodeGraph 1.6.2` | 1,194 MiB / 101.7 s | 513 MiB / 41.8 s |
+| `zvec-grep 0.2.2` | 962 MiB* / 164.9 s | 604 MiB* / 110.4 s |
+| `Graphify 0.9.95` | 607 MiB / 324.8 s | 336 MiB / 97.2 s |
+| `rg 15.2.0` | 0 MiB / 0 s | 0 MiB / 0 s |
+
+`*` Excludes a shared `+32 MiB` embedding model cache (`zvec-grep`).
+
+## Test Setup
+
+### Questions
+
+#### Grafana
+
+- **`git-sync-job-dispatch`** (`Core` 7 · `Extended` 5) — "Trace every segment of the message-bus path from creating a Git repository sync job to dispatching it to the worker that runs it."
+- **`alertmanager-config-autosync`** (`Core` 7 · `Extended` 5) — "Trace every segment connecting the Kubernetes-style API to automatic syncing of external Alertmanager configuration."
+- **`scope-annotation-filter`** (`Core` 7 · `Extended` 5) — "Trace every segment connecting dashboard scope filters to saving and querying dashboard annotations."
+
+#### Zed
+
+- **`agent-sandbox-isolation`** (`Core` 7 · `Extended` 5) — "Trace how agent terminal commands and external requests isolate file writes and network access with a sandbox and escalate permissions."
+- **`branch-diff-and-gutter-base`** (`Core` 7 · `Extended` 5) — "Trace how the Git panel and diff view compare a base branch with current work all the way through editor gutter indicators."
+- **`lsp-call-hierarchy`** (`Core` 7 · `Extended` 5) — "Trace how the editor queries a function's call hierarchy, toggles direction, expands step by step, navigates, and handles remote language servers."
+
+### Tools & Environments
+
+| Tool | Repository | Commit | Tools |
+| --- | --- | --- | --- |
+| `codemap-search 1.2.0` | [buYoung/mcp](https://github.com/buYoung/mcp) | `466de4b0a` | `codemap-search` only ([Jev filter](/configuration/#jev-filter) off) |
+| `CodeGraph 1.6.2` | [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) | `6560052a` | `CodeGraph` + `read`/`grep`/`find`/`ls`/`shell` |
+| `codebase-memory-mcp 0.12.1` | [DeusData/codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | `a7158ac2` | `codebase-memory-mcp` + `read`/`shell` |
+| `rg 15.2.0` (baseline) | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | `e89fff89` | Built-in only (`rg`, `read`, `grep`, `find`, `ls`, `shell`) |
+| `zvec-grep 0.2.2` | [zvec-ai/zvec-grep](https://github.com/zvec-ai/zvec-grep) | `b1a9148e` | `zvec-grep` + `read`/`grep`/`find`/`ls`/`shell` |
+| `Graphify 0.9.95` | [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify) | `92741d16` | `Graphify` + `read`/`grep`/`find`/`ls`/`shell` |
+
+| Environment | Configuration |
+| --- | --- |
+| Repositories | [grafana/grafana](https://github.com/grafana/grafana) (`c0a598f5a`, `24,115` TS/Go files) · [zed-industries/zed](https://github.com/zed-industries/zed) (`985bbf42e`, `4,404` Rust files) |
+| Models | Solvers `gpt-6.2-sol` (`medium`) & `claude-opus-5-5` (`medium`); blind grader `gpt-6.2-astra` (`high`) |
+| `pi direct (Sol / Opus)` | `pi 1.7.0` + `@buyong/pi-mcp-adapter`; direct MCP + repo-confined `read`/`grep`/`find`/`ls` |
+| `pi codemode (Sol / Opus)` | `pi 1.7.0` + QuickJS `codemode`; JS batching/filtering (`10k`-token output cap) |
+| `Codex code mode (Sol)` | `Codex CLI 0.172.0`; JS `exec`/`wait` cells with MCP + read-only shell |
+| `Claude Code (Opus)` | `Claude Code 2.1.332`; headless MCP + repo-confined `Read`/`Grep`/`Glob`/`Bash` |
 
 <BenchmarkRubricPopover locale="en" repos={["grafana", "zed"]} />
