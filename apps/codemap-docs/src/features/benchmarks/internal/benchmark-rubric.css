@@ -173,12 +173,15 @@ codemap-bench-rubric {
 
 .bench-rubric-tablist {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
     gap: var(--cm-gap-xs);
+    scrollbar-width: thin;
 }
 
 .bench-rubric-tab {
-    flex: 1 1 auto;
+    position: relative;
+    flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -214,7 +217,13 @@ codemap-bench-rubric {
     border-color: var(--cm-accent-border);
     background: var(--cm-accent-soft);
     color: var(--cm-accent-fg);
-    font-weight: 600;
+}
+
+.bench-rubric-tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0.35rem 0;
+    border-block-end: 2px solid var(--cm-accent-fg);
 }
 
 .bench-rubric-panel[hidden] {

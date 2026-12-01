@@ -101,6 +101,10 @@
     font-weight: 500;
 }
 
+.bench-chart-svg .env-label.is-compact {
+    font-size: 9.5px;
+}
+
 .bench-chart-svg .hover-guide {
     stroke: var(--cm-border-strong);
     stroke-width: 1;

@@ -1,0 +1,46 @@
+---
+import "./benchmark-version-nav.css";
+import type { BenchmarkVersion } from "./types";
+
+interface Props {
+    locale: "en" | "ko";
+    version: BenchmarkVersion;
+    page: "summary" | "details";
+}
+
+const { locale, version, page } = Astro.props;
+const prefix = locale === "ko" ? "/ko" : "";
+const suffix = page === "details" ? "details/" : "";
+
+const items: Array<{ id: BenchmarkVersion; label: string; href: string }> = [
+    {
+        id: "v1-1-0",
+        label: "v1.1.0 (PR #64)",
+        href: `${prefix}/benchmarks/${suffix}`,
+    },
+    {
+        id: "v0-14-2",
+        label: "v0.14.2",
+        href: `${prefix}/benchmarks/v0-14-2/${suffix}`,
+    },
+];
+---
+
+<nav
+    class="bench-version-nav not-content"
+    aria-label={locale === "ko" ? "벤치마크 버전" : "Benchmark versions"}
+>
+    <div class="cm-seg cm-seg--mono">
+        {
+            items.map((item) => (
+                <a
+                    class="cm-seg__item bench-version-link"
+                    href={item.href}
+                    aria-current={version === item.id ? "page" : undefined}
+                >
+                    {item.label}
+                </a>
+            ))
+        }
+    </div>
+</nav>

@@ -1,14 +1,15 @@
 ---
 import "./benchmark-rubric.css";
-import { getRubricEntries } from "./rubric-data";
+import { getRubricEntries, type RubricRepo } from "./rubric-data";
 import { splitInlineCode } from "./rubric-types";
 
 interface Props {
     locale: "en" | "ko";
+    repos?: RubricRepo[];
 }
 
-const { locale } = Astro.props;
-const entries = Object.values(getRubricEntries(locale));
+const { locale, repos = ["grafana"] } = Astro.props;
+const entries = Object.values(getRubricEntries(locale, repos));
 ---
 
 <codemap-bench-rubric class="not-content">
@@ -55,10 +56,9 @@ const entries = Object.values(getRubricEntries(locale));
                                 class="bench-rubric-tab"
                                 role="tab"
                                 aria-selected={idx === 0 ? "true" : "false"}
-                                aria-controls={`${entry.popoverId}-panel-${question.id}`}
                                 tabindex={idx === 0 ? 0 : -1}
                                 data-rubric-tab={question.id}
-                                title={question.id}
+                                data-rubric-tab-repo={question.repo}
                             >
                                 {question.tabLabel}
                             </button>

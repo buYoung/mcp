@@ -1,5 +1,12 @@
 import type { BenchmarkPayload } from "./types";
 
+function chooseTokenScale(maxTokVal: number): { ceil: number; ticks: number[] } {
+    if (maxTokVal <= 1500) return { ceil: 1500, ticks: [0, 500, 1000, 1500] };
+    if (maxTokVal <= 2000) return { ceil: 2000, ticks: [0, 500, 1000, 1500, 2000] };
+    if (maxTokVal <= 2500) return { ceil: 2500, ticks: [0, 500, 1000, 1500, 2000, 2500] };
+    return { ceil: 3500, ticks: [0, 1000, 2000, 3000, 3500] };
+}
+
 class CodemapLineChart extends HTMLElement {
     #abort: AbortController | null = null;
     #hiddenSeries = new Set<string>();
@@ -108,13 +115,7 @@ class CodemapLineChart extends HTMLElement {
     #syncVisibility(data: BenchmarkPayload): void {
         const visible = data.series.filter((s) => !this.#hiddenSeries.has(s.id));
         const maxTokVal = Math.max(...visible.flatMap((s) => s.tok), 500);
-        const tokCeil = maxTokVal <= 1500 ? 1500 : maxTokVal <= 2000 ? 2000 : 3500;
-        const tokTicks =
-            tokCeil === 1500
-                ? [0, 500, 1000, 1500]
-                : tokCeil === 2000
-                  ? [0, 500, 1000, 1500, 2000]
-                  : [0, 1000, 2000, 3000, 3500];
+        const { ceil: tokCeil, ticks: tokTicks } = chooseTokenScale(maxTokVal);
 
         const tokGrid = this.querySelector<SVGGElement>('[data-grid-group="tok"]');
         if (tokGrid) {
@@ -127,7 +128,7 @@ class CodemapLineChart extends HTMLElement {
                 line.setAttribute("class", idx === 0 ? "axis-line" : "grid-line");
                 line.setAttribute("x1", String(data.padLeft));
                 line.setAttribute("y1", y.toFixed(1));
-                line.setAttribute("x2", String(data.svgW - 32));
+                line.setAttribute("x2", String(data.svgW - data.padRight));
                 line.setAttribute("y2", y.toFixed(1));
                 const txt = document.createElementNS(svgNS, "text");
                 txt.setAttribute("class", "axis-label");
@@ -211,9 +212,12 @@ class CodemapLineChart extends HTMLElement {
             tip.append(row);
         }
 
-        tip.classList.toggle("align-right", idx === 2);
-        tip.classList.toggle("align-center", idx === 1);
-        tip.classList.toggle("align-left", idx === 0);
+        const count = data.envs.length;
+        const alignLeft = idx < count / 3;
+        const alignRight = idx >= (count * 2) / 3;
+        tip.classList.toggle("align-right", alignRight);
+        tip.classList.toggle("align-center", !alignLeft && !alignRight);
+        tip.classList.toggle("align-left", alignLeft);
         tip.hidden = false;
     }
 

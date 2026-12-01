@@ -34,7 +34,7 @@ function findEnclosingQuestionSlug(el: Element): RubricQuestionId | null {
 }
 
 function findPrecedingQuestionSlug(container: Element, target: Element): RubricQuestionId | null {
-    const headings = Array.from(container.querySelectorAll<HTMLElement>("h2, h3"));
+    const headings = Array.from(container.querySelectorAll<HTMLElement>("h2, h3, h4"));
     let nearest: HTMLElement | null = null;
     for (const heading of headings) {
         const rel = heading.compareDocumentPosition(target);
@@ -45,7 +45,11 @@ function findPrecedingQuestionSlug(container: Element, target: Element): RubricQ
         }
     }
     if (!nearest) return null;
-    return matchQuestionSlug(nearest.id) ?? matchQuestionSlug(nearest.textContent);
+    return (
+        matchQuestionSlug(nearest.id) ??
+        matchQuestionSlug(nearest.querySelector("code")?.textContent) ??
+        matchQuestionSlug(nearest.textContent)
+    );
 }
 
 function createTriggerButton(
@@ -194,7 +198,11 @@ class CodemapBenchRubric extends HTMLElement {
             }
         } else {
             popover.dataset.rubricScope = "all";
-            this.#selectQuestion(popover, RUBRIC_QUESTION_IDS[0], false);
+            const repo = trigger.dataset.rubricRepo;
+            const repoTab = repo ? popover.querySelector<HTMLButtonElement>(`[data-rubric-tab-repo="${repo}"]`) : null;
+            const firstTab = repoTab ?? popover.querySelector<HTMLButtonElement>("[data-rubric-tab]");
+            const targetId = firstTab?.dataset.rubricTab ?? RUBRIC_QUESTION_IDS[0];
+            this.#selectQuestion(popover, targetId, false);
             if (titleEl) {
                 titleEl.textContent = defaultTitle;
             }
@@ -202,11 +210,7 @@ class CodemapBenchRubric extends HTMLElement {
         popover.scrollTop = 0;
     }
 
-    #selectQuestion(
-        popover: HTMLElement,
-        questionId: string,
-        moveFocus: boolean,
-    ): HTMLElement | null {
+    #selectQuestion(popover: HTMLElement, questionId: string, moveFocus: boolean): HTMLElement | null {
         const tabs = Array.from(popover.querySelectorAll<HTMLButtonElement>("[data-rubric-tab]"));
         const panels = Array.from(popover.querySelectorAll<HTMLElement>("[data-rubric-panel]"));
 
@@ -225,8 +229,11 @@ class CodemapBenchRubric extends HTMLElement {
             if (match) activePanel = panel;
         }
 
-        if (moveFocus && activeTab) {
-            activeTab.focus();
+        if (activeTab) {
+            activeTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+            if (moveFocus) {
+                activeTab.focus();
+            }
         }
 
         return activePanel;
@@ -287,9 +294,7 @@ class CodemapBenchRubric extends HTMLElement {
             const term = matchTerm(codeEl.textContent);
             if (!term) continue;
             const questionId = findEnclosingQuestionSlug(codeEl);
-            codeEl.replaceWith(
-                createTriggerButton(term, (codeEl.textContent ?? "").trim(), "inline", questionId),
-            );
+            codeEl.replaceWith(createTriggerButton(term, (codeEl.textContent ?? "").trim(), "inline", questionId));
         }
 
         const headers = Array.from(container.querySelectorAll<HTMLTableCellElement>("thead th"));

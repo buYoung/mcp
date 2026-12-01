@@ -1,6 +1,5 @@
-import type { RubricEntry, RubricQuestion, RubricTermId } from "./rubric-types";
+import type { RubricEntry, RubricQuestion, RubricRepo, RubricTermId } from "./rubric-types";
 
-export { RUBRIC_QUESTION_IDS } from "./rubric-types";
 export type {
     InlineSegment,
     RubricEntry,
@@ -8,12 +7,15 @@ export type {
     RubricLang,
     RubricQuestion,
     RubricQuestionId,
+    RubricRepo,
     RubricTermId,
 } from "./rubric-types";
+export { RUBRIC_QUESTION_IDS } from "./rubric-types";
 
-const KO_CORE_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = [
+const KO_CORE_QUESTIONS: RubricQuestion[] = [
     {
         id: "git-sync-job-dispatch",
+        repo: "grafana",
         tabLabel: "Git 동기화 작업",
         singleTitle: "git-sync-job-dispatch · Core (7)",
         items: [
@@ -52,6 +54,7 @@ const KO_CORE_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = [
     },
     {
         id: "alertmanager-config-autosync",
+        repo: "grafana",
         tabLabel: "Alertmanager 동기화",
         singleTitle: "alertmanager-config-autosync · Core (7)",
         items: [
@@ -90,6 +93,7 @@ const KO_CORE_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = [
     },
     {
         id: "scope-annotation-filter",
+        repo: "grafana",
         tabLabel: "스코프 주석",
         singleTitle: "scope-annotation-filter · Core (7)",
         items: [
@@ -125,11 +129,124 @@ const KO_CORE_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = [
             },
         ],
     },
+    {
+        id: "agent-sandbox-isolation",
+        repo: "zed",
+        tabLabel: "에이전트 샌드박스",
+        singleTitle: "agent-sandbox-isolation · Core (7)",
+        items: [
+            {
+                lang: "Rust",
+                text: "`SandboxingFeatureFlag`, 로컬 프로젝트 여부, OS 지원, `!allow_unsandboxed` 조건에 따라 모델에 노출할 터미널 도구 변형(`SandboxedTerminalTool` vs 일반 `TerminalTool`)을 고릅니다.",
+            },
+            {
+                lang: "Rust",
+                text: "기본 쓰기 허용 경로는 `cwd`가 아니라 프로젝트 워크트리 루트들에서 계산하며, 워크트리 `.git`과 저장소 git·common 디렉터리는 보호 경로로 쓰기를 막습니다.",
+            },
+            {
+                lang: "Rust",
+                text: "기본 범위를 넘는 `SandboxRequest`는 `ThreadSandboxGrants`와 영구 `SandboxPermissions` 합집합(`covers_with_persistent`)으로 검사해 미충족 시 승인을 묻고, 스레드 승인은 `DbSandboxGrants`로 DB에 저장합니다.",
+                hasSideEffect: true,
+            },
+            {
+                lang: "Rust",
+                text: "`SandboxWrap::to_policy`가 정책을 만든 뒤 `Sandbox::new`/`wrap`이 OS별 백엔드(macOS Seatbelt, Linux Bubblewrap, Windows WSL Bubblewrap)로 명령을 래핑합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "제한 네트워크 정책은 명령별 인프로세스 `http_proxy`를 띄워 프록시 환경변수를 주입하며, 정책 거부 시에만 `511`을 반환하고 일반 네트워크 오류는 응답 없이 닫습니다.",
+                hasSideEffect: true,
+            },
+            {
+                lang: "Rust",
+                text: "`PinnedHost`·`is_forbidden_ip`가 루프백·사설·링크로컬 IP와 DNS 리바인딩을 차단해 검증된 주소에 연결을 고정하며, `FetchTool`도 같은 호스트 승인과 금지 IP 검사를 리다이렉트 홉마다 재적용합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "샌드박스 생성·프로브 실패 시 조용히 비격리로 실행하지 않고 폴백 승인 프롬프트(또는 fail-closed 중단)를 거쳐 스레드 폴백을 `sandbox_fallback`에 별도 기록합니다.",
+                hasSideEffect: true,
+            },
+        ],
+    },
+    {
+        id: "branch-diff-and-gutter-base",
+        repo: "zed",
+        tabLabel: "브랜치 Diff·여백",
+        singleTitle: "branch-diff-and-gutter-base · Core (7)",
+        items: [
+            {
+                lang: "Rust",
+                text: "`GitPanel`이 `ChangesMode::Uncommitted`와 `ChangesMode::Branch` 사이를 전환하며, `DiffBufferList`는 브랜치 모드일 때만 지연 생성·동기화합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`BranchBase`는 `picked` 기준을 우선 쓰고 없으면 저장소 기본 브랜치를 지연 조회하며, 활성 `BranchDiff` 탭의 기준 변경은 `FollowedBranchDiff` 구독으로 패널에 반영합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`DiffBufferList`가 `GitStoreEvent`(`StatusesChanged`·`HeadChanged`·`BranchListChanged`)를 구독하고, `Merge` 모드에서는 트리 diff 재로딩 완료 뒤 `FileListChanged`를 발행합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`reload_tree_diff`가 `DiffTreeType::MergeBase`(`base..HEAD`)와 `MergeBaseWithWorktree`를 `try_join!`으로 병렬 조회하고, `Repository::diff_tree`가 `git merge-base` 기반 트리 비교를 수행합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "작업 트리 상태(`status_overrides_tree`)와 `tree_diff`를 합쳐 파일별 `BufferDiff`(`open_diff_since`/빈 기준/미커밋 폴백)를 열고, `DiffMultibuffer`가 hunk·충돌 발췌를 `MultiBuffer`·`SplittableEditor`에 등록합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`BranchDiff::new_with_base_ref`가 전용 `HiddenDiffHunkRenderer` 등으로 `DiffMultibuffer`를 구성하고, 툴바 기준 변경 시 공유 `display_diff`는 별도 탭 배포로 보호하고 비공유 탭은 `set_merge_base`로 제자리 갱신합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "전역 `GitDiffBaseSetting`(`Head`/`DefaultBranch`)이 `GitStore::set_diff_base`·`ensure_display_diff`로 이어지고, `Editor::update_uncommitted_diff_for_buffer`가 `open_display_diff`→`open_diff_since`(또는 미커밋 폴백)로 여백 diff를 적용합니다.",
+            },
+        ],
+    },
+    {
+        id: "lsp-call-hierarchy",
+        repo: "zed",
+        tabLabel: "LSP 호출 계층",
+        singleTitle: "lsp-call-hierarchy · Core (7)",
+        items: [
+            {
+                lang: "Rust",
+                text: "LSP 클라이언트가 `CallHierarchyClientCapabilities`를 광고하고 `dynamic_registration`이 `textDocument/prepareCallHierarchy` 동적 등록·해제를 반영합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`ShowIncomingCalls`·`ShowOutgoingCalls` 액션이 `CallHierarchyView` 모달을 열고 진입 전 편집기 스크롤 위치(`prev_scroll_position`)를 저장합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`fetch_root`가 `Project`·`LspStore::prepare_call_hierarchy`로 지원 언어 서버들에 팬아웃해 `CallHierarchyItem`으로 변환한 뒤 `dedup_call_hierarchy_items`로 중복을 제거합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "후속 `incoming_calls`·`outgoing_calls`는 팬아웃하지 않고 항목의 원본 `item.server_id` 단일 서버로만 전송하며, 불투명 `data` 페이로드를 LSP/proto 변환 시 보존합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "원격 `LspStore`(`upstream_client`)가 `PrepareCallHierarchy`·`GetIncomingCalls`·`GetOutgoingCalls`를 proto/RPC로 호스트에 프록시하고, 호스트 핸들러가 `query_lsp_locally` 결과를 역직렬화합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "Picker의 `SelectChild`·`SelectParent`가 `root_stack` 기반 `expand_selected`·`collapse_to_parent`로 단계적 재조회를 수행하고, `set_mode`는 현재 루트에서 방향(`Incoming`↔`Outgoing`)만 바꿔 재조회합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`preview_selected`가 `CallHierarchyPreview` 행 하이라이트와 중앙 스크롤로 미리보기하고, 확정(`confirm`) 시 대상 위치로 이동(`prev_scroll_position` 해제), 닫힘 시 하이라이트 제거 및 원래 스크롤로 복구합니다.",
+                hasSideEffect: true,
+            },
+        ],
+    },
 ];
 
-const KO_EXTENDED_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = [
+const KO_EXTENDED_QUESTIONS: RubricQuestion[] = [
     {
         id: "git-sync-job-dispatch",
+        repo: "grafana",
         tabLabel: "Git 동기화 작업",
         singleTitle: "git-sync-job-dispatch · Extended (5)",
         items: [
@@ -160,6 +277,7 @@ const KO_EXTENDED_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = 
     },
     {
         id: "alertmanager-config-autosync",
+        repo: "grafana",
         tabLabel: "Alertmanager 동기화",
         singleTitle: "alertmanager-config-autosync · Extended (5)",
         items: [
@@ -188,6 +306,7 @@ const KO_EXTENDED_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = 
     },
     {
         id: "scope-annotation-filter",
+        repo: "grafana",
         tabLabel: "스코프 주석",
         singleTitle: "scope-annotation-filter · Extended (5)",
         items: [
@@ -214,11 +333,100 @@ const KO_EXTENDED_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = 
             },
         ],
     },
+    {
+        id: "agent-sandbox-isolation",
+        repo: "zed",
+        tabLabel: "에이전트 샌드박스",
+        singleTitle: "agent-sandbox-isolation · Extended (5)",
+        items: [
+            {
+                lang: "Rust",
+                text: "쓰기 승인은 `CanonicalPathBuf`·`GrantableWriteDir`로 정규화 경로와 FD를 고정해 적용 시 미생성 fail-closed 재검증과 캡처 기반 보호 경로 겹침 검사를 수행합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "설정 UI의 샌드박스 토글은 반전된 `allow_unsandboxed` 키로 저장되며, `covers_with_persistent`는 영구 `allow_unsandboxed`를 의도적으로 제외합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "단일 파일 워크트리의 `<파일>/.git` 보호 경로 합성 시 `to_policy`가 캡처 불가 보호 경로를 오류 없이 필터링해 건너뜁니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`unsandboxed_floor`가 활성화되면 이후 명령을 비격리로 실행(`DisabledForThisThread` 기록)하고 범위 지정 승격 요청을 별도 거부합니다.",
+                hasSideEffect: true,
+            },
+            {
+                lang: "Rust",
+                text: "Linux/WSL은 setuid-root `bwrap`을 `SetuidRejected`로 거부하며, `SandboxStatusTooltip`은 설정 정책과 스레드 오버라이드를 분리 표시합니다.",
+            },
+        ],
+    },
+    {
+        id: "branch-diff-and-gutter-base",
+        repo: "zed",
+        tabLabel: "브랜치 Diff·여백",
+        singleTitle: "branch-diff-and-gutter-base · Extended (5)",
+        items: [
+            {
+                lang: "Rust",
+                text: "트리 diff 재로드 실패 시 `tree_diff_error`로 화면 목록만 숨기고, 오류 문자열이 이전과 같으면 중복 `FileListChanged` 발행을 억제합니다.",
+                hasSideEffect: true,
+            },
+            {
+                lang: "Rust",
+                text: "`deploy_branch_diff`는 기본 브랜치가 없으면 `ProjectDiff`로 폴백하고, `DefaultBranch` 설정이면 `ensure_display_diff` 목록을 공유합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`BranchDiffAddon::override_status_for_buffer_id`가 비교 탭 파일 헤더 상태를 `DiffBufferList::status_for_buffer_id`의 merge-base 상태로 재정의합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`MergeBaseWithWorktree`는 삭제 후 디스크에 재생성된 파일·심볼릭 링크를 `git merge-base`와 `git ls-tree`로 직접 대조해 삭제 오판을 보정합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`DiffBufferList::set_diff_base`가 기존 트리 diff·상태·오류·진행 작업을 모두 초기화한 뒤 `BranchDiffEvent::DiffBaseChanged`를 발행합니다.",
+                hasSideEffect: true,
+            },
+        ],
+    },
+    {
+        id: "lsp-call-hierarchy",
+        repo: "zed",
+        tabLabel: "LSP 호출 계층",
+        singleTitle: "lsp-call-hierarchy · Extended (5)",
+        items: [
+            {
+                lang: "Rust",
+                text: "`LanguageServerBufferRegistered` 수신 시 `root_item`이 비어 있고 `queried_buffer`가 일치하면 `retry_empty_hierarchy`로 `fetch_root`를 재시도합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`preview_selected`가 `as_singleton`과 동일 버퍼(`remote_id` 일치)를 검사해 타 파일 호출은 탐색 중 미리보기를 생략합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`dedup_call_hierarchy_items`가 `(buffer entity_id, selection_range, name)` 조합으로 중복을 제거해 채택된 항목의 `server_id`를 유지합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "원격 `GetIncomingCalls`·`GetOutgoingCalls` 핸들러가 `item.server_id` 누락 시 오류를 반환하고 존재 시 해당 단일 서버로만 라우팅합니다.",
+            },
+            {
+                lang: "Rust",
+                text: "`ModalView::on_before_dismiss`도 `restore_editor`를 호출해 외부 닫힘 시에도 하이라이트와 스크롤 위치를 원복합니다.",
+                hasSideEffect: true,
+            },
+        ],
+    },
 ];
 
-const EN_CORE_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = [
+const EN_CORE_QUESTIONS: RubricQuestion[] = [
     {
         id: "git-sync-job-dispatch",
+        repo: "grafana",
         tabLabel: "Git sync jobs",
         singleTitle: "git-sync-job-dispatch · Core (7)",
         items: [
@@ -257,6 +465,7 @@ const EN_CORE_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = [
     },
     {
         id: "alertmanager-config-autosync",
+        repo: "grafana",
         tabLabel: "Alertmanager sync",
         singleTitle: "alertmanager-config-autosync · Core (7)",
         items: [
@@ -295,6 +504,7 @@ const EN_CORE_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = [
     },
     {
         id: "scope-annotation-filter",
+        repo: "grafana",
         tabLabel: "Scope annotations",
         singleTitle: "scope-annotation-filter · Core (7)",
         items: [
@@ -330,11 +540,124 @@ const EN_CORE_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = [
             },
         ],
     },
+    {
+        id: "agent-sandbox-isolation",
+        repo: "zed",
+        tabLabel: "Agent sandbox",
+        singleTitle: "agent-sandbox-isolation · Core (7)",
+        items: [
+            {
+                lang: "Rust",
+                text: "Sandboxing activates only when the feature flag, local project check, OS backend support, and `!allow_unsandboxed` all hold, switching between `SandboxedTerminalTool` and standard `TerminalTool`.",
+            },
+            {
+                lang: "Rust",
+                text: "Default writable paths derive from project worktree roots rather than `cwd`, while worktree `.git` and repository git/common dirs are passed as write-protected paths.",
+            },
+            {
+                lang: "Rust",
+                text: "`SandboxRequest` escalations check the union of `ThreadSandboxGrants` and persistent `SandboxPermissions` (`covers_with_persistent`), prompting when uncovered and persisting thread grants as `DbSandboxGrants`.",
+                hasSideEffect: true,
+            },
+            {
+                lang: "Rust",
+                text: "`SandboxWrap::to_policy` builds `SandboxPolicy` and `Sandbox::new`/`wrap` wraps commands with OS backends (macOS Seatbelt, Linux Bubblewrap, or Windows WSL Bubblewrap).",
+            },
+            {
+                lang: "Rust",
+                text: "Restricted network mode launches a per-command in-process `http_proxy` with proxy env vars, returning `511` only on policy denials while silently closing on generic network errors.",
+                hasSideEffect: true,
+            },
+            {
+                lang: "Rust",
+                text: "`PinnedHost` and `is_forbidden_ip` block loopback, private, and link-local IPs against DNS rebinding and SSRF; `FetchTool` reapplies host approval and forbidden-IP checks on every redirect hop.",
+            },
+            {
+                lang: "Rust",
+                text: "Sandbox creation or probe failures never silently fall back unsandboxed; they prompt for fallback approval (or fail closed) and record thread fallbacks separately in `sandbox_fallback`.",
+                hasSideEffect: true,
+            },
+        ],
+    },
+    {
+        id: "branch-diff-and-gutter-base",
+        repo: "zed",
+        tabLabel: "Branch diff & gutter",
+        singleTitle: "branch-diff-and-gutter-base · Core (7)",
+        items: [
+            {
+                lang: "Rust",
+                text: "`GitPanel` switches between `ChangesMode::Uncommitted` and `ChangesMode::Branch`, lazily creating and syncing `DiffBufferList` only in branch mode.",
+            },
+            {
+                lang: "Rust",
+                text: "`BranchBase` prioritizes `picked` over lazy default-branch lookup, while `FollowedBranchDiff` syncs base changes from the active `BranchDiff` tab back into the panel.",
+            },
+            {
+                lang: "Rust",
+                text: "`DiffBufferList` subscribes to `GitStoreEvent` (`StatusesChanged`, `HeadChanged`, `BranchListChanged`) and defers `FileListChanged` in `Merge` mode until tree-diff reload completes.",
+            },
+            {
+                lang: "Rust",
+                text: "`reload_tree_diff` queries `DiffTreeType::MergeBase` (`base..HEAD`) and `MergeBaseWithWorktree` in parallel (`try_join!`), backed by `Repository::diff_tree` running `git merge-base` tree diffs.",
+            },
+            {
+                lang: "Rust",
+                text: "Working-tree status (`status_overrides_tree`) merges with `tree_diff` to load per-file `BufferDiff`s (`open_diff_since`, empty base, or uncommitted fallback), which `DiffMultibuffer` registers as hunk/conflict excerpts in `MultiBuffer` and `SplittableEditor`.",
+            },
+            {
+                lang: "Rust",
+                text: "`BranchDiff::new_with_base_ref` configures `DiffMultibuffer` with `HiddenDiffHunkRenderer`; toolbar base changes deploy a separate tab when sharing `display_diff` or call `set_merge_base` in place when unshared.",
+            },
+            {
+                lang: "Rust",
+                text: "Global `GitDiffBaseSetting` (`Head` vs `DefaultBranch`) drives `GitStore::set_diff_base` and `ensure_display_diff`, and `Editor::update_uncommitted_diff_for_buffer` calls `open_display_diff` → `open_diff_since` (or uncommitted fallback) for gutter diffs.",
+            },
+        ],
+    },
+    {
+        id: "lsp-call-hierarchy",
+        repo: "zed",
+        tabLabel: "LSP call hierarchy",
+        singleTitle: "lsp-call-hierarchy · Core (7)",
+        items: [
+            {
+                lang: "Rust",
+                text: "The LSP client advertises `CallHierarchyClientCapabilities` and `dynamic_registration` applies dynamic `textDocument/prepareCallHierarchy` registration and unregistration.",
+            },
+            {
+                lang: "Rust",
+                text: "`ShowIncomingCalls` and `ShowOutgoingCalls` open the `CallHierarchyView` modal and save the editor's prior scroll position (`prev_scroll_position`).",
+            },
+            {
+                lang: "Rust",
+                text: "`fetch_root` fans out `Project`/`LspStore::prepare_call_hierarchy` across capable language servers, maps responses to `CallHierarchyItem`s, and deduplicates via `dedup_call_hierarchy_items`.",
+            },
+            {
+                lang: "Rust",
+                text: "Follow-up `incoming_calls` and `outgoing_calls` target only the item's originating `item.server_id` instead of fanning out, preserving opaque LSP `data` payloads across LSP/proto conversions.",
+            },
+            {
+                lang: "Rust",
+                text: "Remote `LspStore` (`upstream_client`) proxies `PrepareCallHierarchy`, `GetIncomingCalls`, and `GetOutgoingCalls` over proto/RPC to the host handler, which runs `query_lsp_locally` and deserializes results.",
+            },
+            {
+                lang: "Rust",
+                text: "Picker `SelectChild`/`SelectParent` drill down and back up via `root_stack` (`expand_selected`/`collapse_to_parent`), while `set_mode` flips direction (`Incoming` ↔ `Outgoing`) on the current root.",
+            },
+            {
+                lang: "Rust",
+                text: "`preview_selected` applies `CallHierarchyPreview` row highlights with centered scrolling; `confirm` jumps to the target (clearing `prev_scroll_position`), while dismiss clears highlights and restores scroll.",
+                hasSideEffect: true,
+            },
+        ],
+    },
 ];
 
-const EN_EXTENDED_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = [
+const EN_EXTENDED_QUESTIONS: RubricQuestion[] = [
     {
         id: "git-sync-job-dispatch",
+        repo: "grafana",
         tabLabel: "Git sync jobs",
         singleTitle: "git-sync-job-dispatch · Extended (5)",
         items: [
@@ -365,6 +688,7 @@ const EN_EXTENDED_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = 
     },
     {
         id: "alertmanager-config-autosync",
+        repo: "grafana",
         tabLabel: "Alertmanager sync",
         singleTitle: "alertmanager-config-autosync · Extended (5)",
         items: [
@@ -393,6 +717,7 @@ const EN_EXTENDED_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = 
     },
     {
         id: "scope-annotation-filter",
+        repo: "grafana",
         tabLabel: "Scope annotations",
         singleTitle: "scope-annotation-filter · Extended (5)",
         items: [
@@ -419,10 +744,109 @@ const EN_EXTENDED_QUESTIONS: [RubricQuestion, RubricQuestion, RubricQuestion] = 
             },
         ],
     },
+    {
+        id: "agent-sandbox-isolation",
+        repo: "zed",
+        tabLabel: "Agent sandbox",
+        singleTitle: "agent-sandbox-isolation · Extended (5)",
+        items: [
+            {
+                lang: "Rust",
+                text: "Write grants pin canonical paths and open FDs (`CanonicalPathBuf`/`GrantableWriteDir`), failing closed on missing paths and checking protected-path overlap against captured targets.",
+            },
+            {
+                lang: "Rust",
+                text: "The settings UI sandbox toggle stores an inverted `allow_unsandboxed` key, and `covers_with_persistent` intentionally skips persistent `allow_unsandboxed`.",
+            },
+            {
+                lang: "Rust",
+                text: "Single-file worktrees synthesize `<file>/.git` protected paths, and `SandboxWrap::to_policy` filters out uncapturable protected paths without aborting.",
+            },
+            {
+                lang: "Rust",
+                text: "Once `unsandboxed_floor` activates, later commands run unsandboxed (`DisabledForThisThread`) and scoped escalation requests are explicitly rejected.",
+                hasSideEffect: true,
+            },
+            {
+                lang: "Rust",
+                text: "Linux/WSL rejects setuid-root `bwrap` (`SetuidRejected`), and `SandboxStatusTooltip` separates settings policy from thread overrides.",
+            },
+        ],
+    },
+    {
+        id: "branch-diff-and-gutter-base",
+        repo: "zed",
+        tabLabel: "Branch diff & gutter",
+        singleTitle: "branch-diff-and-gutter-base · Extended (5)",
+        items: [
+            {
+                lang: "Rust",
+                text: "On tree-diff reload failure, `tree_diff_error` hides the displayed list while suppressing duplicate `FileListChanged` events when the error string is unchanged.",
+                hasSideEffect: true,
+            },
+            {
+                lang: "Rust",
+                text: "`deploy_branch_diff` falls back to `ProjectDiff` when no default branch exists, and shares `ensure_display_diff` when `DefaultBranch` is active.",
+            },
+            {
+                lang: "Rust",
+                text: "`BranchDiffAddon::override_status_for_buffer_id` overrides diff-tab file header status from `DiffBufferList::status_for_buffer_id` merge-base status.",
+            },
+            {
+                lang: "Rust",
+                text: "`MergeBaseWithWorktree` reconciles files or symlinks deleted and recreated on disk via `git merge-base` and `git ls-tree` against merge-base blobs.",
+            },
+            {
+                lang: "Rust",
+                text: "`DiffBufferList::set_diff_base` clears cached tree diffs, statuses, errors, and in-flight tasks before emitting `BranchDiffEvent::DiffBaseChanged`.",
+                hasSideEffect: true,
+            },
+        ],
+    },
+    {
+        id: "lsp-call-hierarchy",
+        repo: "zed",
+        tabLabel: "LSP call hierarchy",
+        singleTitle: "lsp-call-hierarchy · Extended (5)",
+        items: [
+            {
+                lang: "Rust",
+                text: "On `LanguageServerBufferRegistered`, `retry_empty_hierarchy` retries `fetch_root` only when `root_item` is empty and the buffer matches `queried_buffer`.",
+            },
+            {
+                lang: "Rust",
+                text: "`preview_selected` checks `as_singleton` and matching `remote_id`, skipping live preview for targets in other files.",
+            },
+            {
+                lang: "Rust",
+                text: "`dedup_call_hierarchy_items` deduplicates by `(buffer entity_id, selection_range, name)` while retaining the chosen item's `server_id`.",
+            },
+            {
+                lang: "Rust",
+                text: "Remote `GetIncomingCalls`/`GetOutgoingCalls` handlers reject messages missing `item.server_id` and route solely to `Some(item_server_id)` when present.",
+            },
+            {
+                lang: "Rust",
+                text: "`ModalView::on_before_dismiss` also calls `restore_editor` so external modal dismissal restores highlights and scroll position.",
+                hasSideEffect: true,
+            },
+        ],
+    },
 ];
 
-export function getRubricEntries(locale: "en" | "ko"): Record<RubricTermId, RubricEntry> {
+export function getRubricEntries(
+    locale: "en" | "ko",
+    repos: readonly RubricRepo[] = ["grafana"],
+): Record<RubricTermId, RubricEntry> {
+    const allowed = new Set(repos);
+    const hasZed = allowed.has("zed");
+    const hasGrafana = allowed.has("grafana");
+
     if (locale === "ko") {
+        const coreCriteria =
+            hasGrafana && hasZed
+                ? "답변이 빠뜨릴 수 없는 필수 주 경로·교차 경계(`TS ↔ Go`·다중 Rust 크레이트) 계약·전제 교정 항목으로, 코드 근거 인용까지 모두 충족해야 `Core 완결 (7/7)`입니다."
+                : "답변이 빠뜨릴 수 없는 필수 주 경로·`TS ↔ Go` 계약·전제 교정 항목으로, 코드 근거 인용까지 모두 충족해야 `Core 완결 (7/7)`입니다.";
         return {
             core: {
                 id: "core",
@@ -431,11 +855,10 @@ export function getRubricEntries(locale: "en" | "ko"): Record<RubricTermId, Rubr
                 label: "Core",
                 chipLabel: "Core 7",
                 title: "Core · 문항당 7개",
-                criteria:
-                    "답변이 빠뜨릴 수 없는 필수 주 경로·`TS ↔ Go` 계약·전제 교정 항목으로, 코드 근거 인용까지 모두 충족해야 `Core 완결 (7/7)`입니다.",
+                criteria: coreCriteria,
                 tablistLabel: "벤치마크 문항",
                 sideEffectLabel: "side effect",
-                questions: KO_CORE_QUESTIONS,
+                questions: KO_CORE_QUESTIONS.filter((q) => allowed.has(q.repo)),
                 closeLabel: "닫기",
             },
             extended: {
@@ -449,12 +872,16 @@ export function getRubricEntries(locale: "en" | "ko"): Record<RubricTermId, Rubr
                     "주 경로에서 생략할 수 있는 분기·실패/재시도·인가·설정 예외 항목으로, 코드 근거 인용 기준으로 `Core 완결 (7/7)`과 별도 채점합니다.",
                 tablistLabel: "벤치마크 문항",
                 sideEffectLabel: "side effect",
-                questions: KO_EXTENDED_QUESTIONS,
+                questions: KO_EXTENDED_QUESTIONS.filter((q) => allowed.has(q.repo)),
                 closeLabel: "닫기",
             },
         };
     }
 
+    const coreCriteria =
+        hasGrafana && hasZed
+            ? "Required main-path hops, cross-boundary contracts (`TS ↔ Go` and multi-crate `Rust`), and premise checks proven by cited source lines; all `7` must pass for `All-core (7/7)`."
+            : "Required main-path hops, `TS ↔ Go` contracts, and premise checks proven by cited source lines; all `7` must pass for `All-core (7/7)`.";
     return {
         core: {
             id: "core",
@@ -463,11 +890,10 @@ export function getRubricEntries(locale: "en" | "ko"): Record<RubricTermId, Rubr
             label: "Core",
             chipLabel: "Core 7",
             title: "Core · 7 / question",
-            criteria:
-                "Required main-path hops, `TS ↔ Go` contracts, and premise checks proven by cited source lines; all `7` must pass for `All-core (7/7)`.",
+            criteria: coreCriteria,
             tablistLabel: "Benchmark questions",
             sideEffectLabel: "side effect",
-            questions: EN_CORE_QUESTIONS,
+            questions: EN_CORE_QUESTIONS.filter((q) => allowed.has(q.repo)),
             closeLabel: "Close",
         },
         extended: {
@@ -481,7 +907,7 @@ export function getRubricEntries(locale: "en" | "ko"): Record<RubricTermId, Rubr
                 "Optional branch, failure/retry, authorization, and config edge cases graded with source citations separately from `All-core (7/7)`.",
             tablistLabel: "Benchmark questions",
             sideEffectLabel: "side effect",
-            questions: EN_EXTENDED_QUESTIONS,
+            questions: EN_EXTENDED_QUESTIONS.filter((q) => allowed.has(q.repo)),
             closeLabel: "Close",
         },
     };
