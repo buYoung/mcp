@@ -77,14 +77,15 @@ impl<'a> SourceLoader<'_, 'a> {
         self.read_source(file).and_then(|text| {
             let digest = crate::implementations::digest(text.as_bytes());
             let mut bytes = text.into_bytes();
-            self.test_filter.mask_source(file, &mut bytes);
+            let masked = self.test_filter.mask_source(file, &mut bytes);
             let text = String::from_utf8(bytes).ok()?;
-            let is_unmasked = crate::implementations::digest(text.as_bytes()) == digest;
-            let extracted = match self
-                .indexed_extraction(file, &digest)
-                .filter(|_| is_unmasked)
-            {
-                Some(extracted) => extracted,
+            let extracted = match self.indexed_extraction(file, &digest) {
+                Some(mut extracted) => {
+                    if masked {
+                        self.test_filter.filter_extracted(file, &mut extracted);
+                    }
+                    extracted
+                }
                 None => crate::parser::TreeSitterExtractor::new()
                     .extract_for_resolution(&text, file)
                     .ok()?,
@@ -650,8 +651,26 @@ impl<'a> SourceResolver<'a> {
         match self.rust_node_condition(file, &source, node) {
             Condition::True => Some(true),
             Condition::False => Some(false),
-            Condition::Unknown => None,
+            Condition::Feature | Condition::Unknown => None,
         }
+    }
+
+    /// Whether a Rust item at `range` is unconditional within its own file while its enclosing
+    /// module/crate chain is gated solely by Cargo `feature = "..."` predicates. Items carrying
+    /// their own `#[cfg(...)]` or any non-feature `cfg` return `false`.
+    pub(crate) fn is_rust_feature_module_item(&self, file: &str, range: &CodeRange) -> bool {
+        if !file.ends_with(".rs") {
+            return false;
+        }
+        self.record_dependency(file, range);
+        let Some(source) = self.source(file) else {
+            return false;
+        };
+        let Some(node) = node_at(&source, range) else {
+            return false;
+        };
+        rust_cfg::condition(node, &source.text, self.target_os.as_deref()) == Condition::True
+            && self.rust_node_condition(file, &source, node) == Condition::Feature
     }
 
     pub(crate) fn preproc_conditions_at(
@@ -705,6 +724,16 @@ impl<'a> SourceResolver<'a> {
     /// Loads, on all cores, the sources of `files` not loaded yet, each as `source` would, so
     /// later `source` calls find them loaded.
     pub(crate) fn preload_sources(&self, files: &[&str]) {
+        self.preload_sources_until(files, None);
+    }
+
+    /// Loads uncached sources in parallel, stopping between small chunks once `deadline` expires
+    /// so preloading never stalls past a trailer time limit.
+    pub(crate) fn preload_sources_until(
+        &self,
+        files: &[&str],
+        deadline: Option<std::time::Instant>,
+    ) {
         let missing: Vec<&str> = {
             let sources = self.sources.borrow();
             let mut seen = HashSet::new();
@@ -714,16 +743,26 @@ impl<'a> SourceResolver<'a> {
                 .filter(|file| !sources.contains_key(*file) && seen.insert(*file))
                 .collect()
         };
+        if missing.is_empty() {
+            return;
+        }
+        let threads = crate::parallel::threads();
+        let chunk_size = if deadline.is_some() {
+            threads.clamp(1, 8)
+        } else {
+            missing.len()
+        };
         let loader = self.loader();
-        let loaded = crate::parallel::map_in_order(
-            &missing,
-            crate::parallel::threads(),
-            || (),
-            |(), file| loader.load(file),
-        );
-        let mut sources = self.sources.borrow_mut();
-        for (file, source) in missing.into_iter().zip(loaded) {
-            sources.insert(file.to_string(), source.map(Rc::new));
+        for chunk in missing.chunks(chunk_size) {
+            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                break;
+            }
+            let loaded =
+                crate::parallel::map_in_order(chunk, threads, || (), |(), file| loader.load(file));
+            let mut sources = self.sources.borrow_mut();
+            for (&file, source) in chunk.iter().zip(loaded) {
+                sources.insert(file.to_string(), source.map(Rc::new));
+            }
         }
     }
 
@@ -922,7 +961,7 @@ impl<'a> SourceResolver<'a> {
         };
         let path = directory.join(dependency.get("path")?.as_str()?);
         let path = crate::workspace::canonicalize_path_lenient(&path);
-        if !path.starts_with(self.root) {
+        if !self.is_under_workspace(&path) {
             return None;
         }
         let lib = self
@@ -1210,7 +1249,10 @@ impl<'a> SourceResolver<'a> {
         let Some(mut node) = node_at(&source, &target.symbol.range) else {
             return false;
         };
-        if self.rust_node_condition(&target.file.file_path, &source, node) != Condition::True {
+        if !self
+            .rust_node_condition(&target.file.file_path, &source, node)
+            .is_resolvable()
+        {
             return false;
         }
         if matches!(
@@ -1308,6 +1350,59 @@ impl<'a> SourceResolver<'a> {
             .map(|symbol| super::qualified_name(symbol, &file.file_path))
     }
 
+    /// Whether a Rust function/method is strictly crate-local (private or `pub(crate)` /
+    /// `pub(super)` / `pub(in ...)` and NOT a trait or trait-impl method), so no other crate in
+    /// the workspace can ever call it.
+    pub(crate) fn is_rust_crate_local_symbol(
+        &self,
+        file_path: &str,
+        sym: &ExtractedSymbol,
+    ) -> bool {
+        if !file_path.ends_with(".rs") || sym.kind != "fn" {
+            return false;
+        }
+        let Some(source) = self.source(file_path) else {
+            return false;
+        };
+        let Some(mut node) = node_at(&source, &sym.range) else {
+            return false;
+        };
+        while node.kind() != "function_item" {
+            let Some(parent) = node.parent() else {
+                return false;
+            };
+            if parent.byte_range() != node.byte_range() {
+                return false;
+            }
+            node = parent;
+        }
+        let mut cursor = node.walk();
+        let visibility = node
+            .named_children(&mut cursor)
+            .find(|child| child.kind() == "visibility_modifier");
+        if let Some(vis) = visibility {
+            // Plain `pub` may be reachable across crates (or re-exported); scoped `pub(...)`
+            // stays within the current crate.
+            if !text(vis, &source).is_some_and(|raw| raw.contains('(')) {
+                return false;
+            }
+        }
+        let mut ancestor = node.parent();
+        while let Some(parent) = ancestor {
+            if parent.kind() == "trait_item" {
+                return false;
+            }
+            if parent.kind() == "impl_item" {
+                if parent.child_by_field_name("trait").is_some() {
+                    return false;
+                }
+                break;
+            }
+            ancestor = parent.parent();
+        }
+        true
+    }
+
     pub(super) fn caller_match(
         &self,
         file: &ExtractedFile,
@@ -1316,10 +1411,21 @@ impl<'a> SourceResolver<'a> {
         target_file: &str,
         target: &ExtractedSymbol,
     ) -> CallerMatch {
+        let Some(source) = self.source(&file.file_path) else {
+            return CallerMatch::Other;
+        };
+        let Some(navigation) = source.extracted.navigation.as_ref() else {
+            return CallerMatch::Other;
+        };
         let mut is_unresolved = false;
-        for call in self.calls(file).iter().filter(|call| {
+        for call in navigation.calls.iter().filter(|call| {
             call.name == name && call.range.start_line <= line && line <= call.range.end_line
         }) {
+            if !node_at(&source, &call.range).is_some_and(|node| {
+                self.rust_node_condition(&file.file_path, &source, node) != Condition::False
+            }) {
+                continue;
+            }
             match self.resolve_call(file, call) {
                 Some(resolved)
                     if resolved.file.file_path == target_file
@@ -1355,7 +1461,10 @@ impl<'a> SourceResolver<'a> {
         }
         let source = self.source(&file.file_path)?;
         let at = node_at(&source, range)?;
-        if self.rust_node_condition(&file.file_path, &source, at) != Condition::True {
+        if !self
+            .rust_node_condition(&file.file_path, &source, at)
+            .is_resolvable()
+        {
             return None;
         }
         if has_generic_parameter(at, &source, path.split([':', '.']).next()?) {
@@ -1506,7 +1615,10 @@ impl<'a> SourceResolver<'a> {
         let Some(at) = node_at(&source, range) else {
             return (None, RustLookupStatus::clean());
         };
-        if self.rust_node_condition(&file.file_path, &source, at) != Condition::True {
+        if !self
+            .rust_node_condition(&file.file_path, &source, at)
+            .is_resolvable()
+        {
             return (None, RustLookupStatus::clean());
         }
         if path
@@ -1762,7 +1874,7 @@ impl<'a> SourceResolver<'a> {
             .get(head)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        if imports.len() > 1 || imports.iter().any(|&(_, cond)| cond != Condition::True) {
+        if imports.len() > 1 || imports.iter().any(|&(_, cond)| !cond.is_resolvable()) {
             return Some((None, RustLookupStatus::clean()));
         }
         let modules = entry.mod_items.get(head).map(Vec::as_slice).unwrap_or(&[]);
@@ -1841,7 +1953,7 @@ impl<'a> SourceResolver<'a> {
             .get(path)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        if imports.len() > 1 || imports.iter().any(|&(_, cond)| cond != Condition::True) {
+        if imports.len() > 1 || imports.iter().any(|&(_, cond)| !cond.is_resolvable()) {
             return Some((None, RustLookupStatus::clean()));
         }
         let has_local_name = !targets.is_empty() || !imports.is_empty();
@@ -1859,11 +1971,13 @@ impl<'a> SourceResolver<'a> {
             return Some((unique(targets), status));
         }
         let globs = entry.glob_imports.as_slice();
-        if globs.iter().any(|&(_, cond)| cond != Condition::True) {
-            return Some((None, RustLookupStatus::clean()));
-        }
         if !globs.is_empty() {
-            for &(idx, _) in globs {
+            for &(idx, cond) in globs {
+                // Skip OS/target-gated globs that cannot be resolved without a target OS
+                // instead of aborting sibling unconditional globs in the same module.
+                if !cond.is_resolvable() {
+                    continue;
+                }
                 if let Some(import) = nav_imports.get(idx) {
                     if let Some(src) = import.source.as_deref() {
                         let (target, child_status) = self.rust_lookup_step(
@@ -1971,7 +2085,10 @@ impl<'a> SourceResolver<'a> {
         }
         let source = self.source(&file.file_path)?;
         let node = node_at(&source, &call.range)?;
-        if self.rust_node_condition(&file.file_path, &source, node) != Condition::True {
+        if !self
+            .rust_node_condition(&file.file_path, &source, node)
+            .is_resolvable()
+        {
             return None;
         }
         if node.kind() == "macro_invocation" {
@@ -2038,15 +2155,34 @@ impl<'a> SourceResolver<'a> {
                 return Some(target);
             }
         }
-        let (typ, is_precise) = self.local_binding(file, node, receiver_text)?.as_type()?;
-        if !is_precise {
-            return None;
+        if let Some(binding) = self.local_binding(file, node, receiver_text) {
+            if binding.is_precise {
+                let is_rust = file.file_path.ends_with(".rs");
+                for (typ, is_option_wrapper) in binding.candidate_types(is_rust) {
+                    if let Some(owner) = self.lookup(file, &call.range, &typ, "type", 0) {
+                        if let Some(target) = self.method(owner, &call.name, binding.is_precise) {
+                            return Some(target);
+                        }
+                    }
+                    if is_option_wrapper && is_std_option_method(&call.name) {
+                        break;
+                    }
+                }
+            }
         }
-        let owner = self.lookup(file, &call.range, &typ, "type", 0)?;
-        self.method(owner, &call.name, is_precise)
+        if file.file_path.ends_with(".rs") {
+            return self.dispatched_call(file, call);
+        }
+        None
     }
 
     fn method(&self, owner: Target<'a>, name: &str, is_precise: bool) -> Option<Target<'a>> {
+        let owner_rust_root = owner
+            .file
+            .file_path
+            .ends_with(".rs")
+            .then(|| self.rust_root(&owner.file.file_path))
+            .flatten();
         unique(
             self.targets_named(name)
                 .into_iter()
@@ -2054,6 +2190,11 @@ impl<'a> SourceResolver<'a> {
                     target.symbol.kind == "fn"
                         && target.symbol.owner.as_deref() == Some(&owner.symbol.name)
                         && (target.file.file_path == owner.file.file_path
+                            || owner_rust_root.as_deref().is_some_and(|root| {
+                                target.file.file_path.ends_with(".rs")
+                                    && self.rust_root(&target.file.file_path).as_deref()
+                                        == Some(root)
+                            })
                             || owner.file.file_path.ends_with(".go")
                                 && Path::new(&target.file.file_path).parent()
                                     == Path::new(&owner.file.file_path).parent()
@@ -2162,6 +2303,12 @@ impl<'a> SourceResolver<'a> {
                 let Some(node) = node_at(&source, &binding.range) else {
                     continue;
                 };
+                if node
+                    .child_by_field_name("pattern")
+                    .is_some_and(|pattern| !pattern_has_name(pattern, &source, name))
+                {
+                    continue;
+                }
                 let lexical = binding_scope(node);
                 if node.end_byte() <= call.start_byte() && contains(lexical, call) {
                     let explicit_type = node
@@ -2232,29 +2379,158 @@ struct Binding {
     is_precise: bool,
 }
 
+const RUST_DEREF_WRAPPERS: &[&str] = &[
+    "Res",
+    "ResMut",
+    "Box",
+    "Arc",
+    "Rc",
+    "Option",
+    "Mut",
+    "Ref",
+    "NonSend",
+    "NonSendMut",
+];
+
+fn is_std_option_method(name: &str) -> bool {
+    matches!(
+        name,
+        "unwrap"
+            | "unwrap_or"
+            | "unwrap_or_else"
+            | "unwrap_or_default"
+            | "expect"
+            | "is_some"
+            | "is_none"
+            | "as_ref"
+            | "as_mut"
+            | "as_deref"
+            | "as_deref_mut"
+            | "map"
+            | "map_or"
+            | "map_or_else"
+            | "and_then"
+            | "or_else"
+            | "ok_or"
+            | "ok_or_else"
+            | "take"
+            | "replace"
+            | "filter"
+            | "flatten"
+            | "cloned"
+            | "copied"
+            | "insert"
+            | "get_or_insert"
+            | "get_or_insert_with"
+    )
+}
+
+fn strip_type_prefix(raw: &str) -> &str {
+    let mut typ = raw.trim();
+    loop {
+        let next = typ.trim_start_matches(['&', '*']).trim_start();
+        let next = if let Some(rest) = next.strip_prefix('\'') {
+            let after_lifetime =
+                rest.trim_start_matches(|ch: char| ch.is_alphanumeric() || ch == '_');
+            if after_lifetime.starts_with(char::is_whitespace) {
+                after_lifetime.trim_start()
+            } else {
+                next
+            }
+        } else {
+            next
+        };
+        let next = next
+            .strip_prefix("mut ")
+            .or_else(|| next.strip_prefix("const "))
+            .map_or(next, str::trim_start);
+        if next == typ {
+            break;
+        }
+        typ = next;
+    }
+    typ
+}
+
+fn split_top_level_generic_args(inner: &str) -> Vec<&str> {
+    let mut args = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in inner.char_indices() {
+        match ch {
+            '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                let piece = inner[start..idx].trim();
+                if !piece.is_empty() {
+                    args.push(piece);
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = inner[start..].trim();
+    if !tail.is_empty() {
+        args.push(tail);
+    }
+    args
+}
+
+fn is_valid_type_path(typ: &str) -> bool {
+    !typ.is_empty()
+        && typ
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | ':' | '.'))
+}
+
 impl Binding {
     fn as_type(&self) -> Option<(String, bool)> {
-        let typ = self
-            .typ
-            .as_deref()?
-            .trim()
-            .trim_start_matches(['&', '*'])
-            .trim()
-            .strip_prefix("mut ")
-            .unwrap_or_else(|| {
-                self.typ
-                    .as_deref()
-                    .unwrap()
-                    .trim()
-                    .trim_start_matches(['&', '*'])
-                    .trim()
-            });
+        let typ = strip_type_prefix(self.typ.as_deref()?);
         let typ = typ.split('<').next()?.trim();
-        (!typ.is_empty()
-            && typ
-                .chars()
-                .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | ':' | '.')))
-        .then(|| (typ.to_string(), self.is_precise))
+        is_valid_type_path(typ).then(|| (typ.to_string(), self.is_precise))
+    }
+
+    /// Ordered candidate type paths for receiver resolution. Always yields the outer type first
+    /// (so wrapper methods like `Res::is_changed` win when defined), followed on Rust by the
+    /// unwrapped payload types of single-payload `Deref`/wrapper generics (`Res<'w, T>`,
+    /// `ResMut<T>`, `Box<T>`, `Arc<T>`, `Rc<T>`, `Option<T>`, `Mut<T>`, `Ref<T>`, `NonSend<T>`,
+    /// `NonSendMut<T>`). The second tuple field marks an `Option` wrapper boundary.
+    fn candidate_types(&self, is_rust: bool) -> Vec<(String, bool)> {
+        let Some(mut current) = self.typ.as_deref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for _ in 0..8 {
+            let trimmed = strip_type_prefix(current);
+            let (head, inner) = match trimmed.split_once('<') {
+                Some((head, rest)) => (head.trim(), rest.trim_end().strip_suffix('>')),
+                None => (trimmed, None),
+            };
+            if !is_valid_type_path(head) {
+                break;
+            }
+            let bare = head.rsplit("::").next().unwrap_or(head);
+            let is_option = is_rust && bare == "Option";
+            if !out.iter().any(|(existing, _)| existing == head) {
+                out.push((head.to_string(), is_option));
+            }
+            if !is_rust || !RUST_DEREF_WRAPPERS.contains(&bare) {
+                break;
+            }
+            let Some(inner) = inner else {
+                break;
+            };
+            let payload_args: Vec<&str> = split_top_level_generic_args(inner)
+                .into_iter()
+                .filter(|arg| !arg.starts_with('\''))
+                .collect();
+            if payload_args.len() != 1 {
+                break;
+            }
+            current = payload_args[0];
+        }
+        out
     }
 }
 
@@ -2362,9 +2638,21 @@ mod tests {
 
     #[test]
     fn rust_unknown_conditions_and_conflicting_aliases_do_not_create_links() {
-        let (root,files)=project(&[
-            ("src/lib.rs","mod a; mod b;\n#[cfg(feature=\"ui\")] use crate::a::run as uncertain;\nuse crate::a::run as conflict;\nuse crate::b::run as conflict;\nfn entry() { uncertain(); conflict(); }\n"),
-            ("src/a.rs","pub fn run() {}\n"),("src/b.rs","pub fn run() {}\n"),
+        let (root, files) = project(&[
+            (
+                "src/lib.rs",
+                concat!(
+                    "mod a; mod b;\n",
+                    "#[cfg(custom_backend)] use crate::a::run as uncertain;\n",
+                    "#[cfg(feature=\"ui\")] use crate::a::run as dual;\n",
+                    "#[cfg(not(feature=\"ui\"))] use crate::b::run as dual;\n",
+                    "use crate::a::run as conflict;\n",
+                    "use crate::b::run as conflict;\n",
+                    "fn entry() { uncertain(); dual(); conflict(); }\n",
+                ),
+            ),
+            ("src/a.rs", "pub fn run() {}\n"),
+            ("src/b.rs", "pub fn run() {}\n"),
         ]);
         let resolver = SourceResolver::new(&files, root.path());
         assert_eq!(
@@ -2376,10 +2664,150 @@ mod tests {
             2
         );
         let calls = resolver.calls(&files[0]);
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls.len(), 3);
         assert!(calls
             .iter()
             .all(|call| resolver.resolve_call(&files[0], call).is_none()));
+    }
+
+    #[test]
+    fn rust_feature_gated_modules_and_calls_resolve_without_breaking_conflicts() {
+        let (root, files) = project(&[
+            (
+                "Cargo.toml",
+                "[package]\nname='inspector'\nversion='0.1.0'\n",
+            ),
+            (
+                "src/lib.rs",
+                concat!(
+                    "#[cfg(feature = \"remote\")]\n",
+                    "pub mod remote;\n",
+                    "#[cfg(feature = \"remote\")]\n",
+                    "pub fn connect() { remote::source::poll(); }\n",
+                    "#[cfg(feature = \"a\")]\n",
+                    "fn branch() {}\n",
+                    "#[cfg(not(feature = \"a\"))]\n",
+                    "fn branch() {}\n",
+                    "pub fn ambiguous() { branch(); }\n",
+                ),
+            ),
+            ("src/remote/mod.rs", "pub mod source;\npub mod world;\n"),
+            (
+                "src/remote/source.rs",
+                "use crate::remote::world::sync_world;\npub fn poll() { sync_world(); }\n",
+            ),
+            ("src/remote/world.rs", "pub fn sync_world() {}\n"),
+        ]);
+        let resolver = SourceResolver::new(&files, root.path());
+        let lib = files.iter().find(|f| f.file_path == "src/lib.rs").unwrap();
+        let source = files
+            .iter()
+            .find(|f| f.file_path == "src/remote/source.rs")
+            .unwrap();
+        let world = files
+            .iter()
+            .find(|f| f.file_path == "src/remote/world.rs")
+            .unwrap();
+
+        // Calls inside and into a `#[cfg(feature = "...")]` module resolve cleanly.
+        let poll_target = resolver.resolve_call(lib, call(lib, "poll")).unwrap();
+        assert_eq!(poll_target.file.file_path, "src/remote/source.rs");
+        assert_eq!(poll_target.symbol.name, "poll");
+        let sync_target = resolver
+            .resolve_call(source, call(source, "sync_world"))
+            .unwrap();
+        assert_eq!(sync_target.file.file_path, "src/remote/world.rs");
+        assert_eq!(sync_target.symbol.name, "sync_world");
+
+        // Strict proof consumers (`condition_at`) still observe feature-gated code as conditional.
+        assert_eq!(
+            resolver.condition_at(&source.file_path, &source.symbols[0].range),
+            None
+        );
+        assert_eq!(
+            resolver.condition_at(&world.file_path, &world.symbols[0].range),
+            None
+        );
+
+        // Mutually-exclusive feature branches remain unresolved (no arbitrary winner).
+        assert!(resolver.resolve_call(lib, call(lib, "branch")).is_none());
+    }
+
+    #[test]
+    fn rust_dispatched_field_calls_and_cross_file_inherent_impls_resolve() {
+        let _config = crate::config::pin_test_config(crate::config::ResolvedConfig::default());
+        let entries = [
+            ("Cargo.toml", "[package]\nname='engine'\nversion='0.1.0'\n"),
+            ("src/lib.rs", "pub mod types;\npub mod ops;\n"),
+            (
+                "src/types.rs",
+                "pub struct Store;\nimpl Store { pub fn flush(&self) {} }\npub struct Worker { pub store: Store }\n",
+            ),
+            (
+                "src/ops.rs",
+                concat!(
+                    "use crate::types::Worker;\n",
+                    "impl Worker {\n",
+                    "    pub fn step(&self) {}\n",
+                    "    pub fn run(&self) {\n",
+                    "        self.step();\n",
+                    "        self.store.flush();\n",
+                    "    }\n",
+                    "}\n",
+                    "pub fn drive<'a>(worker: &'a mut Worker) {\n",
+                    "    worker.step();\n",
+                    "    worker.store.flush();\n",
+                    "}\n",
+                ),
+            ),
+        ];
+        let (root, files) = project(&entries);
+        let sources: HashMap<String, String> = entries
+            .iter()
+            .map(|(path, src)| ((*path).to_string(), (*src).to_string()))
+            .collect();
+        let files_arc = std::sync::Arc::new(files);
+        let impl_index = crate::implementations::ImplementationIndex::build_at(
+            std::sync::Arc::clone(&files_arc),
+            &sources,
+            root.path(),
+        );
+        let resolver =
+            SourceResolver::new(&files_arc, root.path()).with_implementations(&impl_index);
+        let ops = files_arc
+            .iter()
+            .find(|f| f.file_path == "src/ops.rs")
+            .unwrap();
+
+        let step_calls: Vec<_> = resolver
+            .calls(ops)
+            .into_iter()
+            .filter(|c| c.name == "step")
+            .collect();
+        assert_eq!(step_calls.len(), 2);
+        for c in &step_calls {
+            let target = resolver
+                .resolve_call(ops, c)
+                .expect("expected cross-file inherent impl");
+            assert_eq!(target.file.file_path, "src/ops.rs");
+            assert_eq!(target.symbol.name, "step");
+            assert!(target.is_precise);
+        }
+
+        let flush_calls: Vec<_> = resolver
+            .calls(ops)
+            .into_iter()
+            .filter(|c| c.name == "flush")
+            .collect();
+        assert_eq!(flush_calls.len(), 2);
+        for c in &flush_calls {
+            let target = resolver
+                .resolve_call(ops, c)
+                .expect("expected dispatched field method call");
+            assert_eq!(target.file.file_path, "src/types.rs");
+            assert_eq!(target.symbol.name, "flush");
+            assert!(target.is_precise);
+        }
     }
 
     #[test]
@@ -2645,5 +3073,103 @@ pub fn shadow(worker: &Worker) { let worker = "string"; worker.run(); }
         assert!(resolver
             .resolve_call(&files[0], call(&files[0], "before"))
             .is_none());
+    }
+
+    #[test]
+    fn rust_unresolvable_os_glob_does_not_abort_unconditional_sibling_globs() {
+        let (root, files) = project(&[
+            ("Cargo.toml", "[package]\nname='app'\nversion='0.1.0'\n"),
+            (
+                "src/lib.rs",
+                concat!(
+                    "#![cfg_attr(docsrs, feature(doc_cfg))]\n",
+                    "mod plugin;\n",
+                    "#[cfg(any(unix, windows))]\n",
+                    "mod ctrl_c;\n",
+                    "pub use plugin::*;\n",
+                    "#[cfg(any(unix, windows))]\n",
+                    "pub use ctrl_c::*;\n",
+                    "mod caller;\n",
+                ),
+            ),
+            ("src/plugin.rs", "pub fn register() {}\n"),
+            ("src/ctrl_c.rs", "pub fn handle_signal() {}\n"),
+            (
+                "src/caller.rs",
+                "use crate::{register, handle_signal};\npub fn run() { register(); handle_signal(); }\n",
+            ),
+        ]);
+        let resolver = SourceResolver::new(&files, root.path());
+        let caller = files
+            .iter()
+            .find(|f| f.file_path == "src/caller.rs")
+            .unwrap();
+        let target = resolver
+            .resolve_call(caller, call(caller, "register"))
+            .expect("unconditional sibling glob should resolve");
+        assert_eq!(target.file.file_path, "src/plugin.rs");
+        assert_eq!(target.symbol.name, "register");
+        // OS-gated glob symbol remains unresolved when target_os is unset.
+        assert!(resolver
+            .resolve_call(caller, call(caller, "handle_signal"))
+            .is_none());
+    }
+
+    #[test]
+    fn rust_wrapper_receivers_unwrap_payload_while_preferring_outer_methods() {
+        let (root, files) = project(&[
+            ("Cargo.toml", "[package]\nname='ecs'\nversion='0.1.0'\n"),
+            (
+                "src/lib.rs",
+                concat!(
+                    "pub struct Res<'w, T>(&'w T);\n",
+                    "impl<'w, T> Res<'w, T> { pub fn is_changed(&self) -> bool { true } }\n",
+                    "pub struct ResMut<'w, T>(&'w mut T);\n",
+                    "pub struct Assets<T>(T);\n",
+                    "impl<T> Assets<T> { pub fn get_mut(&mut self) {} }\n",
+                    "pub struct RemoteSource;\n",
+                    "impl RemoteSource {\n",
+                    "    pub fn is_changed(&self) -> bool { false }\n",
+                    "    pub fn poll(&self) {}\n",
+                    "    pub fn unwrap(&self) {}\n",
+                    "}\n",
+                    "pub fn sys<'w>(\n",
+                    "    res: Res<'w, RemoteSource>,\n",
+                    "    mut mats: ResMut<'w, Assets<RemoteSource>>,\n",
+                    "    boxed: Box<&'w mut RemoteSource>,\n",
+                    "    opt: Option<RemoteSource>,\n",
+                    ") {\n",
+                    "    let _ = res.is_changed();\n",
+                    "    res.poll();\n",
+                    "    mats.get_mut();\n",
+                    "    boxed.poll();\n",
+                    "    opt.unwrap();\n",
+                    "    opt.poll();\n",
+                    "}\n",
+                ),
+            ),
+        ]);
+        let resolver = SourceResolver::new(&files, root.path());
+        let lib = &files[0];
+        let calls = resolver.calls(lib);
+
+        let is_changed = calls.iter().find(|c| c.name == "is_changed").unwrap();
+        let target = resolver.resolve_call(lib, is_changed).unwrap();
+        assert_eq!(target.symbol.owner.as_deref(), Some("Res"));
+
+        let get_mut = calls.iter().find(|c| c.name == "get_mut").unwrap();
+        let target = resolver.resolve_call(lib, get_mut).unwrap();
+        assert_eq!(target.symbol.owner.as_deref(), Some("Assets"));
+
+        let polls: Vec<_> = calls.iter().filter(|c| c.name == "poll").collect();
+        assert_eq!(polls.len(), 3);
+        for c in polls {
+            let target = resolver.resolve_call(lib, c).unwrap();
+            assert_eq!(target.symbol.owner.as_deref(), Some("RemoteSource"));
+        }
+
+        // Standard Option::unwrap must not falsely resolve to RemoteSource::unwrap.
+        let unwrap_call = calls.iter().find(|c| c.name == "unwrap").unwrap();
+        assert!(resolver.resolve_call(lib, unwrap_call).is_none());
     }
 }

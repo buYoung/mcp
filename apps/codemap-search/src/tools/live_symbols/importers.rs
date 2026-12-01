@@ -8,10 +8,11 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::shared_keys::enclosing_label;
+use super::shared_keys::{enclosing_label, is_example_path};
 use super::structure::callable;
 use super::LiveOutput;
 use crate::callers::resolution::{may_reach_unnamed, ImportReach, SourceResolver};
+pub(super) use crate::callers::RustCrateGraph;
 use crate::index::EngineSupervisor;
 use crate::parser::{ExtractedFile, ExtractedSymbol, ImportEntry, ImportKind, NavigationFile};
 
@@ -31,8 +32,7 @@ const PARTIAL_LINE: &str =
 /// Said instead of the trailer when the lookup stopped before finding any importing file, so
 /// the stop does not read as "no other file imports these".
 const TIME_LIMIT_LINE: &str = "[Importing files unavailable: the lookup reached its time limit before finding any; more may exist (grep the name).]";
-pub(crate) const HEADER: &str =
-    "[Other files importing this window's declarations (static analysis, approximate)]";
+pub(crate) const HEADER: &str = "[Importers]";
 
 /// One declaration of the window, or the file as a whole, and the files importing it.
 struct Declaration<'a> {
@@ -54,12 +54,25 @@ struct Importer {
     import_line: Option<usize>,
 }
 
-/// The trailer for a read window, within `byte_cap` bytes and never above [`TRAILER_BYTE_CAP`].
-pub(super) fn trailer(
+fn import_family(language: &str) -> &str {
+    match language {
+        "typescript" | "javascript" | "vue" | "astro" | "svelte" => "script",
+        "java" | "kotlin" | "scala" | "groovy" => "jvm",
+        "c" | "cpp" | "asm" => "c",
+        "bash" | "zsh" => "shell",
+        other => other,
+    }
+}
+
+/// The trailer for a read window, within `byte_cap` bytes and never above [`TRAILER_BYTE_CAP`],
+/// reusing a shared warm `SourceResolver`, snapshot, filter, and Rust crate dependency graph
+/// across trailers and multi-range reads when supplied. Supports zero-I/O budget shrinking.
+pub(super) fn compute_with_resolver(
     engine: &EngineSupervisor,
     output: &LiveOutput,
     byte_cap: usize,
-) -> Option<String> {
+    shared: Option<&super::SharedTrailerContext<'_, '_>>,
+) -> Option<super::ComputedTrailer> {
     let byte_cap = byte_cap.min(TRAILER_BYTE_CAP);
     if !output.should_list_outside_callers || byte_cap < HEADER.len() + PARTIAL_LINE.len() + 64 {
         return None;
@@ -71,25 +84,131 @@ pub(super) fn trailer(
     if engine.is_warming() || engine.is_dead() || engine.last_error().is_some() {
         return None;
     }
+    if let Some(ctx) = shared {
+        return compute_with_context(
+            anchor,
+            start,
+            end,
+            byte_cap,
+            ctx.root,
+            ctx.filter,
+            ctx.snapshot,
+            ctx.files,
+            ctx.resolver,
+            Some(ctx.rust_crates),
+        );
+    }
     let root = crate::workspace::root_dir().ok()?;
-    let path = anchor.file_path.as_str();
     let filter = crate::callers::test_code::TestCodeFilter::from_config(&root);
+    let snapshot = engine.published_snapshot();
+    let files = snapshot.codemap();
+    let resolver = SourceResolver::with_lookup(&files, &root, snapshot.call_lookup())
+        .with_implementations(snapshot.implementations());
+    compute_with_context(
+        anchor, start, end, byte_cap, &root, &filter, &snapshot, &files, &resolver, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_with_context<'a>(
+    anchor: &super::LiveAnchor,
+    start: usize,
+    end: usize,
+    byte_cap: usize,
+    root: &Path,
+    filter: &crate::callers::test_code::TestCodeFilter,
+    snapshot: &crate::index::PublishedIndexSnapshot,
+    files: &'a [std::sync::Arc<ExtractedFile>],
+    resolver: &SourceResolver<'a>,
+    shared_crates: Option<&std::cell::OnceCell<RustCrateGraph>>,
+) -> Option<super::ComputedTrailer> {
+    let path = anchor.file_path.as_str();
     if filter.is_file_excluded(path) {
         return None;
     }
-    let snapshot = engine.published_snapshot();
-    let files = snapshot.codemap();
     let position = files
         .binary_search_by(|file| file.file_path.as_str().cmp(path))
         .ok()?;
     let file = &files[position];
     // Stale or unindexed files would point at the wrong declarations.
-    if super::diagnostics::unavailable(Some(file), anchor, &root, snapshot.flows().digest(path))
+    if super::diagnostics::unavailable(Some(file), anchor, root, snapshot.flows().digest(path))
         .is_some()
     {
         return None;
     }
-    let mut declarations = window_declarations(file, start, end);
+    let is_rust = path.ends_with(".rs");
+    let owned_crates;
+    let rust_crates = if is_rust {
+        match shared_crates {
+            Some(cell) => Some(cell.get_or_init(|| RustCrateGraph::build(root, files))),
+            None => {
+                owned_crates = RustCrateGraph::build(root, files);
+                Some(&owned_crates)
+            }
+        }
+    } else {
+        None
+    };
+    let (rows, is_partial) = compute_rows_in_root(
+        root,
+        files,
+        resolver,
+        rust_crates,
+        filter,
+        position,
+        start,
+        end,
+    )?;
+    let text = render_rows(&rows, is_partial, byte_cap)?;
+    Some(super::ComputedTrailer::resizable(text, move |cap| {
+        render_rows(&rows, is_partial, cap)
+    }))
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn trailer_in_root<'a>(
+    root: &Path,
+    files: &'a [std::sync::Arc<ExtractedFile>],
+    resolver: &SourceResolver<'a>,
+    rust_crates: Option<&RustCrateGraph>,
+    filter: &crate::callers::test_code::TestCodeFilter,
+    position: usize,
+    start: usize,
+    end: usize,
+    byte_cap: usize,
+) -> Option<String> {
+    let (rows, is_partial) = compute_rows_in_root(
+        root,
+        files,
+        resolver,
+        rust_crates,
+        filter,
+        position,
+        start,
+        end,
+    )?;
+    render_rows(&rows, is_partial, byte_cap)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_rows_in_root<'a>(
+    root: &Path,
+    files: &'a [std::sync::Arc<ExtractedFile>],
+    resolver: &SourceResolver<'a>,
+    rust_crates: Option<&RustCrateGraph>,
+    filter: &crate::callers::test_code::TestCodeFilter,
+    position: usize,
+    start: usize,
+    end: usize,
+) -> Option<(Vec<String>, bool)> {
+    let file = &files[position];
+    let path = file.file_path.as_str();
+    let target_language = crate::lang::spec_for_path(Path::new(path))
+        .map(|spec| spec.language_name())
+        .unwrap_or_default();
+    let target_family = import_family(target_language);
+    let mut declarations = window_declarations(file, start, end, filter);
     // The file itself is what a default or whole-file import binds; its first line stands for it.
     if start <= 1 {
         declarations.push(Declaration {
@@ -100,7 +219,6 @@ pub(super) fn trailer(
     if declarations.is_empty() {
         return None;
     }
-    let call_lookup = snapshot.call_lookup();
     let started = Instant::now();
     let deadline = started + TRAILER_TIME_BUDGET;
     let mut is_partial = false;
@@ -134,8 +252,26 @@ pub(super) fn trailer(
         let Some(navigation) = &other.navigation else {
             continue;
         };
-        let mut language = None;
+        if navigation.imports.is_empty() && navigation.renamed_exports.is_empty() {
+            continue;
+        }
+        let other_language = crate::lang::spec_for_path(Path::new(&other.file_path))
+            .map(|spec| spec.language_name())
+            .unwrap_or_default();
+        if !target_family.is_empty() && import_family(other_language) != target_family {
+            continue;
+        }
+        if let Some(crates) = rust_crates {
+            if !crates.can_file_reach(&other.file_path, path) {
+                continue;
+            }
+        }
         for import in &navigation.imports {
+            if let Some(crates) = rust_crates {
+                if !crates.may_import_target(&other.file_path, import.source.as_deref(), path) {
+                    continue;
+                }
+            }
             let named = import
                 .imported_name
                 .as_deref()
@@ -145,12 +281,7 @@ pub(super) fn trailer(
             if named.is_none() && !may_name {
                 continue;
             }
-            let language = *language.get_or_insert_with(|| {
-                crate::lang::spec_for_path(Path::new(&other.file_path))
-                    .map(|spec| spec.language_name())
-                    .unwrap_or_default()
-            });
-            let is_unnamed = may_name && may_reach_unnamed(language, import);
+            let is_unnamed = may_name && may_reach_unnamed(other_language, import);
             if named.is_some() || is_unnamed {
                 candidates.push((index, import, named, is_unnamed));
             }
@@ -167,8 +298,10 @@ pub(super) fn trailer(
             }
         }
     }
-    renames.retain(|(index, ..)| !filter.is_file_excluded(&files[*index].file_path));
-    let resolver = SourceResolver::with_lookup(&files, &root, call_lookup);
+    renames.retain(|(index, export, _)| {
+        let other_path = files[*index].file_path.as_str();
+        !filter.is_file_excluded(other_path) && !filter.is_excluded(other_path, &export.range)
+    });
     let mut aliases: HashMap<&str, Option<usize>> = HashMap::new();
     for (index, export, declaration) in renames {
         let barrel = files[index].file_path.as_str();
@@ -191,8 +324,17 @@ pub(super) fn trailer(
     }
     if !aliases.is_empty() {
         for (index, other) in files.iter().enumerate() {
+            if index % 64 == 0 && Instant::now() >= deadline {
+                is_partial = true;
+                break;
+            }
             if index == position {
                 continue;
+            }
+            if let Some(crates) = rust_crates {
+                if !crates.can_file_reach(&other.file_path, path) {
+                    continue;
+                }
             }
             for import in other
                 .navigation
@@ -209,30 +351,43 @@ pub(super) fn trailer(
             }
         }
     }
-    // Test files are left out, as by the caller trailer; only candidate files are checked.
+    // Test files are left out upfront; inline test regions (e.g. Rust `#[cfg(test)] mod tests`)
+    // are checked lazily once `import_reach` confirms a match so non-matching candidates never
+    // trigger extra tree-sitter parses inside the budget.
     candidates.retain(|(index, ..)| !filter.is_file_excluded(&files[*index].file_path));
     let peers = resolver.package_peers(file);
     if candidates.is_empty() && peers.is_empty() {
-        return is_partial.then(|| TIME_LIMIT_LINE.to_string());
+        return is_partial.then(|| (Vec::new(), true));
     }
-    // Imports naming a declaration resolve first: one check each, and the likeliest users.
-    candidates.sort_by_key(|(_, _, _, is_unnamed)| *is_unnamed);
+    // Imports naming a declaration resolve first, with production crates ahead of `examples/`.
+    candidates.sort_by_key(|(index, _, _, is_unnamed)| {
+        (*is_unnamed, is_example_path(&files[*index].file_path))
+    });
     'candidates: for (index, import, named, is_unnamed) in candidates {
         let importer = &files[index];
         let reachable: Vec<usize> = match named {
             Some(declaration) if !is_unnamed => vec![declaration],
             _ => (0..declarations.len()).collect(),
         };
+        let mut import_excluded: Option<bool> = None;
         for declaration in reachable {
             if Instant::now() >= deadline {
                 is_partial = true;
                 break 'candidates;
             }
             let symbol = declarations[declaration].symbol;
+            if target_language == "rust" && symbol.is_none() {
+                continue;
+            }
             if let Some(reach) = resolver.import_reach(importer, import, file, symbol) {
+                let is_excluded = *import_excluded
+                    .get_or_insert_with(|| filter.is_excluded(&importer.file_path, &import.range));
+                if is_excluded {
+                    break;
+                }
                 add_importer(
                     &mut declarations[declaration],
-                    &files,
+                    files,
                     index,
                     reach,
                     Some(import),
@@ -248,23 +403,29 @@ pub(super) fn trailer(
             .iter_mut()
             .filter(|declaration| declaration.symbol.is_some())
         {
-            add_importer(declaration, &files, index, ImportReach::Bare, None);
+            add_importer(declaration, files, index, ImportReach::Bare, None);
         }
     }
-    let mut uses = Uses::new(&files, &root, deadline, &declarations);
+    let mut uses = Uses::new(files, root, filter, deadline, &declarations);
     let shown = declarations
         .iter()
         .map(|declaration| uses.shown(path, declaration))
         .collect::<Vec<_>>();
     is_partial |= uses.is_past_deadline;
-    trailer_text(&files, file, &declarations, &shown, is_partial, byte_cap)
+    let rows = format_declaration_rows(files, file, &declarations, &shown);
+    Some((rows, is_partial))
 }
 
 /// Exported top-level values overlapping lines `start..=end`, each name once: importers reach
 /// a name, not one of its assignments. Functions are left to the caller trailer where it runs,
 /// except assembly labels and macros, which included files use by name rather than by calls;
 /// type-only declarations run nothing their importers could reach.
-fn window_declarations(file: &ExtractedFile, start: usize, end: usize) -> Vec<Declaration<'_>> {
+fn window_declarations<'a>(
+    file: &'a ExtractedFile,
+    start: usize,
+    end: usize,
+    filter: &crate::callers::test_code::TestCodeFilter,
+) -> Vec<Declaration<'a>> {
     let spec = crate::lang::spec_for_path(Path::new(&file.file_path));
     let language = spec.map(|spec| spec.language_name()).unwrap_or_default();
     let lists_functions = language == "asm" || spec.is_some_and(|spec| !spec.caller_scan_enabled());
@@ -279,6 +440,7 @@ fn window_declarations(file: &ExtractedFile, start: usize, end: usize) -> Vec<De
                 && symbol.range.start_line <= end
                 && start <= symbol.range.end_line_inclusive()
                 && is_top_level(file, symbol)
+                && !filter.is_excluded(&file.file_path, &symbol.range)
         })
         .filter(|symbol| names.insert(symbol.name.as_str()))
         .take(DECLARATION_LIMIT)
@@ -397,17 +559,38 @@ struct TargetHints {
 
 impl TargetHints {
     fn new(path: &str) -> Self {
-        let path = Path::new(path);
+        let path_ref = Path::new(path);
         let text = |part: Option<&std::ffi::OsStr>| {
             part.and_then(|part| part.to_str())
                 .unwrap_or_default()
                 .to_string()
         };
-        let directory = text(path.parent().and_then(Path::file_name));
-        let stem = text(path.file_stem());
-        let stem = match stem.to_ascii_lowercase().as_str() {
+        let is_rust = path_ref
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"));
+        let parent = path_ref.parent();
+        let raw_directory = text(parent.and_then(Path::file_name));
+        let raw_stem = text(path_ref.file_stem());
+        if is_rust && raw_stem.eq_ignore_ascii_case("lib") {
+            let crate_dir = if raw_directory == "src" {
+                text(parent.and_then(Path::parent).and_then(Path::file_name))
+            } else {
+                raw_directory
+            };
+            return Self {
+                stem: crate_dir.replace('-', "_"),
+                directory: String::new(),
+            };
+        }
+        let directory = if is_rust && raw_directory == "src" {
+            String::new()
+        } else {
+            raw_directory
+        };
+        let stem = match raw_stem.to_ascii_lowercase().as_str() {
             "index" | "mod" | "__init__" | "init" | "default" => directory.clone(),
-            _ => stem,
+            _ => raw_stem,
         };
         Self { stem, directory }
     }
@@ -415,10 +598,11 @@ impl TargetHints {
     /// Whether `import` may name the read file: the last part of its module path, or the
     /// module it imports by name, is the read file's stem or directory.
     fn may_name(&self, import: &ImportEntry) -> bool {
-        if import
-            .imported_name
-            .as_deref()
-            .is_some_and(|name| name.eq_ignore_ascii_case(&self.stem))
+        if !self.stem.is_empty()
+            && import
+                .imported_name
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&self.stem))
         {
             return true;
         }
@@ -427,7 +611,9 @@ impl TargetHints {
         };
         let (component, tail) = module_ending(source);
         [component, tail].iter().any(|ending| {
-            ending.eq_ignore_ascii_case(&self.stem) || ending.eq_ignore_ascii_case(&self.directory)
+            !ending.is_empty()
+                && ((!self.stem.is_empty() && ending.eq_ignore_ascii_case(&self.stem))
+                    || (!self.directory.is_empty() && ending.eq_ignore_ascii_case(&self.directory)))
         })
     }
 }
@@ -453,6 +639,7 @@ fn module_ending(source: &str) -> (&str, &str) {
 struct Uses<'a> {
     files: &'a [std::sync::Arc<ExtractedFile>],
     root: &'a Path,
+    filter: &'a crate::callers::test_code::TestCodeFilter,
     deadline: Instant,
     /// Patterns wanted from each importing file, across the declarations.
     wanted: HashMap<usize, Vec<String>>,
@@ -468,6 +655,7 @@ impl<'a> Uses<'a> {
     fn new(
         files: &'a [std::sync::Arc<ExtractedFile>],
         root: &'a Path,
+        filter: &'a crate::callers::test_code::TestCodeFilter,
         deadline: Instant,
         declarations: &[Declaration<'_>],
     ) -> Self {
@@ -486,6 +674,7 @@ impl<'a> Uses<'a> {
         Self {
             files,
             root,
+            filter,
             deadline,
             wanted,
             sources: HashMap::new(),
@@ -494,13 +683,17 @@ impl<'a> Uses<'a> {
         }
     }
 
-    /// The shown importers of `declaration`, nearest to `path` first, with the lines using
-    /// it, and how many further files import it.
+    /// The shown importers of `declaration`, production crates before `examples/` and nearest to
+    /// `path` first, with the lines using it, and how many further files import it.
     fn shown(&mut self, path: &str, declaration: &Declaration<'_>) -> ShownImporters {
         let mut importers: Vec<&Importer> = declaration.importers.iter().collect();
         importers.sort_by_key(|importer| {
             let other = self.files[importer.file].file_path.as_str();
-            (std::cmp::Reverse(shared_directories(path, other)), other)
+            (
+                is_example_path(other),
+                std::cmp::Reverse(shared_directories(path, other)),
+                other,
+            )
         });
         let mut shown = Vec::new();
         let mut more = 0;
@@ -581,13 +774,14 @@ impl<'a> Uses<'a> {
         })
     }
 
-    /// The current source of file `index`, if it still holds what the index read.
+    /// The current source of file `index`, if it still holds what the index read, with excluded
+    /// inline test regions masked out while preserving line numbers.
     fn source(&mut self, index: usize) -> Option<Rc<String>> {
         if Instant::now() >= self.deadline {
             self.is_past_deadline = true;
             return None;
         }
-        let (files, root) = (self.files, self.root);
+        let (files, root, filter) = (self.files, self.root, self.filter);
         self.sources
             .entry(index)
             .or_insert_with(|| {
@@ -603,6 +797,9 @@ impl<'a> Uses<'a> {
                 }) {
                     return None;
                 }
+                let mut bytes = source.into_bytes();
+                filter.mask_source(&file.file_path, &mut bytes);
+                let source = String::from_utf8(bytes).ok()?;
                 Some(Rc::new(source))
             })
             .clone()
@@ -615,29 +812,33 @@ type ShownImporters = (Vec<(usize, Vec<usize>)>, usize);
 
 /// The trailer listing each declaration's importers, within `byte_cap`; `None` when no other
 /// file imports any of them, and a notice instead when the lookup stopped at its time limit
-/// before finding any.
-fn trailer_text(
+fn format_declaration_rows(
     files: &[std::sync::Arc<ExtractedFile>],
     file: &ExtractedFile,
     declarations: &[Declaration<'_>],
     shown: &[ShownImporters],
-    is_partial: bool,
-    byte_cap: usize,
-) -> Option<String> {
+) -> Vec<String> {
+    declarations
+        .iter()
+        .zip(shown)
+        .filter(|(_, (importers, _))| !importers.is_empty())
+        .map(|(declaration, (importers, more))| {
+            declaration_line(files, file, declaration, importers, *more)
+        })
+        .collect()
+}
+
+fn render_rows(rows: &[String], is_partial: bool, byte_cap: usize) -> Option<String> {
     let reserve =
         omission_line(DECLARATION_LIMIT).len() + if is_partial { PARTIAL_LINE.len() } else { 0 };
     let mut text = String::from(HEADER);
     let mut omitted = 0;
-    for (declaration, (importers, more)) in declarations.iter().zip(shown) {
-        if importers.is_empty() {
-            continue;
-        }
-        let line = declaration_line(files, file, declaration, importers, *more);
+    for line in rows {
         if omitted > 0 || text.len() + line.len() + reserve > byte_cap {
             omitted += 1;
             continue;
         }
-        text.push_str(&line);
+        text.push_str(line);
     }
     if text.len() == HEADER.len() {
         // A lookup cut short before it found anyone must not read as "no importing files".
@@ -976,13 +1177,152 @@ mod tests {
             importers: Vec::new(),
         }];
         let shown = [(Vec::new(), 0)];
+        let rows = format_declaration_rows(&[], &file, &declarations, &shown);
         assert_eq!(
-            trailer_text(&[], &file, &declarations, &shown, true, TRAILER_BYTE_CAP).as_deref(),
+            render_rows(&rows, true, TRAILER_BYTE_CAP).as_deref(),
             Some(TIME_LIMIT_LINE)
         );
-        assert_eq!(
-            trailer_text(&[], &file, &declarations, &shown, false, TRAILER_BYTE_CAP),
-            None
+        assert_eq!(render_rows(&rows, false, TRAILER_BYTE_CAP), None);
+    }
+
+    #[test]
+    fn inline_cfg_test_importers_are_excluded_and_examples_rank_after_workspace_crates() {
+        use crate::parser::{CodeExtractor, TreeSitterExtractor};
+
+        let root = tempfile::tempdir().unwrap();
+        let root_dir = root.path().canonicalize().unwrap();
+        let workspace = [
+            (
+                "Cargo.toml",
+                concat!(
+                    "[package]\n",
+                    "name = \"app\"\n",
+                    "version = \"0.1.0\"\n",
+                    "edition = \"2021\"\n",
+                    "\n",
+                    "[dependencies]\n",
+                    "remote = { path = \"crates/remote\" }\n",
+                ),
+            ),
+            (
+                "crates/remote/Cargo.toml",
+                "[package]\nname = \"remote\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            ("crates/remote/src/lib.rs", "pub struct RemoteSource;\n"),
+            (
+                "src/lib.rs",
+                "pub mod entity_tree;\npub mod mixed;\npub mod z_consumer;\n",
+            ),
+            (
+                "src/entity_tree.rs",
+                concat!(
+                    "pub fn inspect_live() {}\n",
+                    "\n",
+                    "#[cfg(test)]\n",
+                    "mod tests {\n",
+                    "    use remote::RemoteSource;\n",
+                    "    #[test]\n",
+                    "    fn shows_the_inspected_world_only() {\n",
+                    "        let _ = RemoteSource;\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "src/mixed.rs",
+                concat!(
+                    "use remote::RemoteSource;\n",
+                    "pub fn build_source() -> RemoteSource {\n",
+                    "    RemoteSource\n",
+                    "}\n",
+                    "#[cfg(test)]\n",
+                    "mod tests {\n",
+                    "    use super::RemoteSource;\n",
+                    "    #[test]\n",
+                    "    fn test_only_helper() {\n",
+                    "        let _ = RemoteSource;\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "src/z_consumer.rs",
+                "use remote::RemoteSource;\npub fn prod_user() -> RemoteSource { RemoteSource }\n",
+            ),
+            (
+                "examples/remote/client.rs",
+                "use remote::RemoteSource;\nfn main() { let _ = RemoteSource; }\n",
+            ),
+            (
+                "crates/unrelated/Cargo.toml",
+                "[package]\nname = \"unrelated\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            (
+                "crates/unrelated/src/lib.rs",
+                "use std::collections::*;\npub fn noop() {}\n",
+            ),
+        ];
+        let extractor = TreeSitterExtractor::new();
+        let mut files = Vec::new();
+        for (rel, content) in workspace {
+            let full = root_dir.join(rel);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(&full, content).unwrap();
+            if rel.ends_with(".rs") {
+                files.push(std::sync::Arc::new(
+                    extractor.extract(content, rel).unwrap(),
+                ));
+            }
+        }
+        files.sort_by(|a, b| a.file_path.cmp(&b.file_path));
+        let call_lookup = crate::callers::CallLookup::build(&files);
+        let filter = crate::callers::test_code::TestCodeFilter::from_config(&root_dir);
+        let resolver = SourceResolver::with_lookup(&files, &root_dir, &call_lookup);
+        let rust_crates = RustCrateGraph::build(&root_dir, &files);
+        assert!(
+            !rust_crates.can_file_reach("crates/unrelated/src/lib.rs", "crates/remote/src/lib.rs")
+        );
+        assert!(rust_crates.can_file_reach("examples/remote/client.rs", "crates/remote/src/lib.rs"));
+        assert!(!rust_crates.may_import_target(
+            "examples/remote/client.rs",
+            Some("std::collections"),
+            "crates/remote/src/lib.rs"
+        ));
+        let position = files
+            .iter()
+            .position(|file| file.file_path == "crates/remote/src/lib.rs")
+            .unwrap();
+        let trailer = trailer_in_root(
+            &root_dir,
+            &files,
+            &resolver,
+            Some(&rust_crates),
+            &filter,
+            position,
+            1,
+            1,
+            TRAILER_BYTE_CAP,
+        )
+        .expect("production and example importers should produce a trailer");
+
+        // Inline #[cfg(test)] mod tests must never leak into production trailers.
+        assert!(!trailer.contains("entity_tree.rs"), "{trailer}");
+        assert!(
+            !trailer.contains("shows_the_inspected_world_only"),
+            "{trailer}"
+        );
+        assert!(!trailer.contains("test_only_helper"), "{trailer}");
+        // Production uses stay, and production files rank ahead of `examples/` even when
+        // `"examples/" < "src/"` alphabetically and both have 0 shared directories with target.
+        assert!(is_example_path("examples/remote/client.rs"));
+        assert!(is_example_path("crates/bevy_foo/examples/demo.rs"));
+        assert!(!is_example_path("src/example_helper.rs"));
+        let mixed_pos = trailer.find("src/mixed.rs: build_source").unwrap();
+        let prod_pos = trailer.find("src/z_consumer.rs: prod_user").unwrap();
+        let example_pos = trailer.find("examples/remote/client.rs: main").unwrap();
+        assert!(
+            mixed_pos < example_pos && prod_pos < example_pos,
+            "{trailer}"
         );
     }
 }

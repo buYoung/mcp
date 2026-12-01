@@ -1,4 +1,4 @@
-Search current files for known identifiers, literals or regular expressions. Use search only when wording is unknown. Start with the relevant area, then widen path and relax glob/type filters when a required connection is still missing; a scoped miss is not repository-wide absence.
+Search current files for known exact identifiers, literals or regular expressions. For conceptual, multi-crate or cross-subsystem discovery, start with search. Start with the relevant area, then widen path and relax glob/type filters when a required connection is still missing; a scoped miss is not repository-wide absence.
 
 Content mode returns matching named callable bodies by default. Use expand=none for matching rows and line context, files_with_matches to locate files, or count to size results. Prefer view=source_grouped for source without declaration/relationship context: every file has a heading, with original line numbers and match/context markers beneath it. view=source preserves the older path-per-row format. The input schema specifies expansion, pagination and output-mode restrictions.
 

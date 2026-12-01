@@ -29,8 +29,7 @@ const MAX_KEY_LINE_BYTES_WITH_SNIPPET: usize = 460;
 /// Live 1-line snippet caps for top rare / cross-language keys.
 const MAX_SNIPPETS_PER_TRAILER: usize = 5;
 const MAX_SNIPPET_CHARS: usize = 96;
-pub(crate) const HEADER: &str =
-    "[Same keys used outside this window (exact text match, approximate)]";
+pub(crate) const HEADER: &str = "[Shared keys]";
 
 /// Inverted index from exact key text to `(file_index, line)` sites in a published snapshot.
 /// Built lazily once per snapshot generation so shared-key lookups run in O(1) without scanning
@@ -112,12 +111,38 @@ pub(super) fn trailer(
         return None;
     }
     let source = std::fs::read_to_string(root.join(path)).ok()?;
+    trailer_in_root(
+        &root,
+        &files,
+        snapshot.shared_key_lookup(),
+        &filter,
+        file_index,
+        &source,
+        start,
+        end,
+        byte_cap,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trailer_in_root(
+    root: &Path,
+    files: &[Arc<ExtractedFile>],
+    lookup: &SharedKeyLookup,
+    filter: &crate::callers::test_code::TestCodeFilter,
+    file_index: usize,
+    source: &str,
+    start: usize,
+    end: usize,
+    byte_cap: usize,
+) -> Option<String> {
+    let file = &files[file_index];
+    let path = file.file_path.as_str();
     let lines: Vec<&str> = source.lines().collect();
-    let mut keys = window_keys(file, &lines, start, end);
+    let mut keys = window_keys(file, &lines, start, end, filter);
     if keys.is_empty() {
         return None;
     }
-    let lookup = snapshot.shared_key_lookup();
     let started = Instant::now();
     let mut excluded_cache: HashMap<usize, bool> = HashMap::new();
     for key in &mut keys {
@@ -125,7 +150,10 @@ pub(super) fn trailer(
             break;
         }
         let mut distinct_files: Vec<usize> = Vec::with_capacity(COMMON_KEY_FILE_LIMIT + 1);
-        for &(index, line) in lookup.sites(&key.text) {
+        for (site_idx, &(index, line)) in lookup.sites(&key.text).iter().enumerate() {
+            if site_idx % 32 == 31 && started.elapsed() >= TRAILER_TIME_BUDGET {
+                break;
+            }
             let is_excluded = *excluded_cache
                 .entry(index)
                 .or_insert_with(|| filter.is_file_excluded(&files[index].file_path));
@@ -133,6 +161,9 @@ pub(super) fn trailer(
                 continue;
             }
             if index == file_index && start <= line && line <= end {
+                continue;
+            }
+            if is_site_excluded(filter, &files[index], line) {
                 continue;
             }
             if !distinct_files.contains(&index) {
@@ -145,11 +176,51 @@ pub(super) fn trailer(
             key.sites.push((index, line));
         }
     }
-    trailer_text(&root, &files, path, keys, byte_cap)
+    trailer_text(root, files, path, keys, byte_cap)
+}
+
+/// Whether `line` in `file` falls inside an excluded inline test region (e.g. Rust
+/// `#[cfg(test)] mod tests`). Checks `(line, 1)` for multi-line/unindented blocks and any
+/// indented symbol starting on `line` for single-line test items.
+fn is_site_excluded(
+    filter: &crate::callers::test_code::TestCodeFilter,
+    file: &ExtractedFile,
+    line: usize,
+) -> bool {
+    let line_range = crate::parser::CodeRange {
+        start_line: line,
+        start_col: 1,
+        end_line: line,
+        end_col: 1,
+    };
+    if filter.is_excluded(&file.file_path, &line_range) {
+        return true;
+    }
+    file.symbols.iter().any(|symbol| {
+        symbol.range.start_line == line
+            && symbol.range.start_col > 1
+            && filter.is_excluded(&file.file_path, &symbol.range)
+    })
+}
+
+/// Whether `path` sits under an `examples/` or `example/` directory (excluding the file basename).
+pub(super) fn is_example_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    let mut parts = normalized.split('/');
+    let _file_name = parts.next_back();
+    parts.any(|segment| {
+        segment.eq_ignore_ascii_case("examples") || segment.eq_ignore_ascii_case("example")
+    })
 }
 
 /// String keys and constant names inside lines `start..=end`, first appearance first.
-fn window_keys(file: &ExtractedFile, lines: &[&str], start: usize, end: usize) -> Vec<KeyUse> {
+fn window_keys(
+    file: &ExtractedFile,
+    lines: &[&str],
+    start: usize,
+    end: usize,
+    filter: &crate::callers::test_code::TestCodeFilter,
+) -> Vec<KeyUse> {
     let mut found: Vec<(usize, String, bool)> = file
         .literals
         .iter()
@@ -158,6 +229,7 @@ fn window_keys(file: &ExtractedFile, lines: &[&str], start: usize, end: usize) -
                 && literal.line <= end
                 && is_key_literal(&literal.text)
                 && is_argument(lines, literal.line, &literal.text, true)
+                && !is_site_excluded(filter, file, literal.line)
         })
         .map(|literal| (literal.line, literal.text.clone(), true))
         .collect();
@@ -170,6 +242,7 @@ fn window_keys(file: &ExtractedFile, lines: &[&str], start: usize, end: usize) -
                     start <= site.line
                         && site.line <= end
                         && is_argument(lines, site.line, &site.name, false)
+                        && !is_site_excluded(filter, file, site.line)
                 })
                 .map(|site| (site.line, site.name.clone(), false)),
         );
@@ -354,16 +427,34 @@ fn trailer_text(
             if outside_count == 0 {
                 return None;
             }
-            let has_cross_lang = distinct_files
+            let prod_outside_count = distinct_files
                 .iter()
-                .any(|&file| is_cross_language(&files[file].file_path, path));
-            let tier: u8 = match (has_cross_lang, outside_count) {
-                (true, 1..=4) => 0,
-                (false, 1..=3) => 1,
-                (true, _) => 2,
-                (false, _) => 3,
+                .filter(|&&file| {
+                    files[file].file_path != path && !is_example_path(&files[file].file_path)
+                })
+                .count();
+            let has_cross_lang = distinct_files.iter().any(|&file| {
+                files[file].file_path != path
+                    && (prod_outside_count == 0 || !is_example_path(&files[file].file_path))
+                    && is_cross_language(&files[file].file_path, path)
+            });
+            let tier: u8 = if prod_outside_count == 0 {
+                // Example-only outside matches stay available after production keys.
+                4
+            } else {
+                match (has_cross_lang, prod_outside_count) {
+                    (true, 1..=4) => 0,
+                    (false, 1..=3) => 1,
+                    (true, _) => 2,
+                    (false, _) => 3,
+                }
             };
-            Some((tier, outside_count, order, key))
+            let rank_count = if prod_outside_count > 0 {
+                prod_outside_count
+            } else {
+                outside_count
+            };
+            Some((tier, rank_count, order, key))
         })
         .collect();
     ranked.sort_by_key(|(tier, outside_count, order, _)| (*tier, *outside_count, *order));
@@ -426,20 +517,23 @@ fn key_line(
     snippet_budget: usize,
     file_cache: &mut HashMap<String, Option<String>>,
 ) -> (String, usize) {
-    // (file index, place label) -> lines: cross-language other files first, then other files,
-    // then this file, each ordered by path and first line.
+    // (file index, place label) -> lines: production cross-language other files first, then
+    // production other files, then `examples/` other files, then this file, each ordered by path
+    // and first line.
     let mut places: Vec<((usize, String), Vec<usize>)> = Vec::new();
     let mut sites = key.sites.clone();
     sites.sort_by(|(a_file, a_line), (b_file, b_line)| {
         let (a_path, b_path) = (&files[*a_file].file_path, &files[*b_file].file_path);
         (
             a_path == path,
+            is_example_path(a_path),
             !is_cross_language(a_path, path),
             a_path,
             a_line,
         )
             .cmp(&(
                 b_path == path,
+                is_example_path(b_path),
                 !is_cross_language(b_path, path),
                 b_path,
                 b_line,
@@ -651,4 +745,82 @@ pub(super) fn enclosing_label(file: &ExtractedFile, line: usize) -> String {
             }
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::{CodeExtractor, TreeSitterExtractor};
+
+    #[test]
+    fn inline_cfg_test_shared_keys_are_excluded_and_examples_rank_after_production() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = [
+            (
+                "crates/remote/src/source.rs",
+                "pub fn send(method: &str) {}\npub fn list_world() { send(\"bevy_remote.list_watch\"); }\n",
+            ),
+            (
+                "crates/inspector/src/entity_tree.rs",
+                concat!(
+                    "pub fn render() {}\n",
+                    "\n",
+                    "#[cfg(test)]\n",
+                    "mod tests {\n",
+                    "    fn send(_m: &str) {}\n",
+                    "    #[test]\n",
+                    "    fn shows_the_inspected_world_only() {\n",
+                    "        send(\"bevy_remote.list_watch\");\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "src/z_client.rs",
+                "fn dispatch(_m: &str) {}\npub fn sync_watch() { dispatch(\"bevy_remote.list_watch\"); }\n",
+            ),
+            (
+                "examples/remote/client.rs",
+                "fn call(_m: &str) {}\nfn main() { call(\"bevy_remote.list_watch\"); }\n",
+            ),
+        ];
+        let extractor = TreeSitterExtractor::new();
+        let mut files = Vec::new();
+        for (rel, content) in workspace {
+            let full = root.path().join(rel);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(&full, content).unwrap();
+            files.push(Arc::new(extractor.extract(content, rel).unwrap()));
+        }
+        files.sort_by(|a, b| a.file_path.cmp(&b.file_path));
+        let lookup = SharedKeyLookup::build(&files);
+        let filter = crate::callers::test_code::TestCodeFilter::from_config(root.path());
+        let file_index = files
+            .iter()
+            .position(|file| file.file_path == "crates/remote/src/source.rs")
+            .unwrap();
+        let trailer = trailer_in_root(
+            root.path(),
+            &files,
+            &lookup,
+            &filter,
+            file_index,
+            workspace[0].1,
+            1,
+            2,
+            TRAILER_BYTE_CAP,
+        )
+        .expect("shared key trailer should list production and example uses");
+
+        assert!(!trailer.contains("entity_tree.rs"), "{trailer}");
+        assert!(
+            !trailer.contains("shows_the_inspected_world_only"),
+            "{trailer}"
+        );
+        // Production `src/z_client.rs` must rank ahead of `examples/remote/client.rs` even though
+        // `"examples/" < "src/"` alphabetically.
+        let prod_pos = trailer.find("src/z_client.rs: sync_watch").unwrap();
+        let example_pos = trailer.find("examples/remote/client.rs: main").unwrap();
+        assert!(prod_pos < example_pos, "{trailer}");
+    }
 }

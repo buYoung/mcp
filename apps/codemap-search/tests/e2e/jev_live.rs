@@ -157,7 +157,7 @@ async fn read_and_grep_omit_unrelated_bodies_and_record_delivered_bytes() {
                 let removed_bytes: usize = plain_text.split_inclusive('\n').filter(|row| {
                     let row = row.trim_start();
                     let number = if tool == "read" {
-                        row.split_once('→').map(|(number, _)| number)
+                        row.split_once('|').map(|(number, _)| number)
                     } else {
                         let row = row.strip_prefix("src/budget.ts:").or_else(|| row.strip_prefix("src/budget.ts-")).unwrap_or(row);
                         row.split_once([':', '-']).map(|(number, _)| number)
@@ -171,7 +171,7 @@ async fn read_and_grep_omit_unrelated_bodies_and_record_delivered_bytes() {
                 let (start, end) = drop_range();
                 let restored = client.plain_call("read", json!({"file_path":"src/budget.ts","offset":start,"limit":end-start+1,"view":"source","include_seen":true})).await.unwrap();
                 for (i, line) in DROP.lines().enumerate() {
-                    assert!(response_text(&restored).contains(&format!("{:>6}→{line}", start+i)));
+                    assert!(response_text(&restored).contains(&format!("{}|{line}", start+i)));
                 }
                 assert!(!response_text(&restored).contains("_omitted body:"));
                 assert_eq!(recorded.request_count(), requests_before_restore);

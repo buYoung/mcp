@@ -35,6 +35,7 @@
 mod annotate;
 mod callees;
 pub(crate) mod resolution;
+pub(crate) mod rust_crates;
 mod scan;
 mod source;
 pub(crate) mod symbols;
@@ -48,6 +49,7 @@ pub use annotate::{
     annotate_results, AnnotationRequest, CallerBlockDedup, DetailAnnotations, PreparedAnnotation,
     ANNOTATION_OMITTED_MARKER,
 };
+pub(crate) use rust_crates::RustCrateGraph;
 pub(crate) use source::code_use_lines;
 pub(crate) use symbols::CallLookup;
 

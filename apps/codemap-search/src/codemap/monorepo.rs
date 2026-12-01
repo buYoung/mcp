@@ -5,6 +5,13 @@ use super::summary::{
 /// Conventional monorepo container directories. Monorepo-specific views treat their
 /// immediate children as workspace scopes (`apps/api`, `packages/ui`, ...).
 const WORKSPACE_CONTAINER_DIRS: &[&str] = &["apps", "packages", "crates", "libs", "services"];
+/// Maximum scopes listed individually inside one workspace container (`crates/`, `packages/`,
+/// etc.) before the container collapses into a single summary line.
+const CONTAINER_COMPACT_THRESHOLD: usize = 24;
+/// Maximum top-level source roots listed before smaller roots are folded into a summary line.
+const TOP_LEVEL_COMPACT_THRESHOLD: usize = 24;
+const TOP_LEVEL_COMPACT_KEEP: usize = 16;
+const CONTAINER_PREVIEW_SCOPES: usize = 3;
 
 fn immediate_child_under(path: &str, parent: &str) -> bool {
     let Some(remainder) = path.strip_prefix(parent).and_then(|p| p.strip_prefix('/')) else {
@@ -123,6 +130,7 @@ pub(crate) struct WorkspaceCatalog {
     scopes: Vec<DirectorySummary>,
     paths: Vec<String>,
     languages: std::collections::BTreeMap<String, Vec<(String, usize)>>,
+    container_languages: std::collections::BTreeMap<String, Vec<(String, usize)>>,
 }
 
 impl WorkspaceCatalog {
@@ -156,14 +164,35 @@ impl WorkspaceCatalog {
                 }
             }
         }
+        let mut container_counts: std::collections::BTreeMap<
+            String,
+            std::collections::BTreeMap<String, usize>,
+        > = std::collections::BTreeMap::new();
+        for (scope_path, lang_counts) in &counts {
+            if let Some(container) = WORKSPACE_CONTAINER_DIRS
+                .iter()
+                .copied()
+                .find(|container| immediate_child_under(scope_path, container))
+            {
+                let entry = container_counts.entry(container.to_string()).or_default();
+                for (language, count) in lang_counts {
+                    *entry.entry(language.clone()).or_default() += count;
+                }
+            }
+        }
+        let top_languages = |counts: std::collections::BTreeMap<String, usize>| {
+            let mut languages: Vec<_> = counts.into_iter().collect();
+            languages.sort_by(|left, right| right.1.cmp(&left.1).then(left.0.cmp(&right.0)));
+            languages.truncate(3);
+            languages
+        };
         let languages = counts
             .into_iter()
-            .map(|(scope, counts)| {
-                let mut languages: Vec<_> = counts.into_iter().collect();
-                languages.sort_by(|left, right| right.1.cmp(&left.1).then(left.0.cmp(&right.0)));
-                languages.truncate(3);
-                (scope, languages)
-            })
+            .map(|(scope, counts)| (scope, top_languages(counts)))
+            .collect();
+        let container_languages = container_counts
+            .into_iter()
+            .map(|(container, counts)| (container, top_languages(counts)))
             .collect();
         Self {
             total_files: files.len(),
@@ -171,6 +200,7 @@ impl WorkspaceCatalog {
             scopes,
             paths,
             languages,
+            container_languages,
         }
     }
 
@@ -283,6 +313,18 @@ pub fn looks_like_monorepo_workspace() -> bool {
     !filesystem_workspace_scope_paths().is_empty()
 }
 
+fn format_languages(languages: Option<&Vec<(String, usize)>>) -> String {
+    languages
+        .map(|languages| {
+            languages
+                .iter()
+                .map(|(language, count)| format!("{language} {count}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default()
+}
+
 impl std::fmt::Display for WorkspaceCatalog {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(formatter, "# Root Codemap Overview")?;
@@ -291,22 +333,107 @@ impl std::fmt::Display for WorkspaceCatalog {
         writeln!(formatter, "- **Total Symbols**: {}", self.total_symbols)?;
         writeln!(formatter)?;
         writeln!(formatter, "## Workspace Scopes")?;
+        let mut by_container: std::collections::BTreeMap<&str, Vec<&DirectorySummary>> =
+            std::collections::BTreeMap::new();
+        let mut top_level: Vec<&DirectorySummary> = Vec::new();
         for scope in &self.scopes {
-            let languages = self
-                .languages
-                .get(&scope.path)
-                .map(|languages| {
-                    languages
-                        .iter()
-                        .map(|(language, count)| format!("{language} {count}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default();
-            writeln!(
-                formatter,
+            if let Some(container) = WORKSPACE_CONTAINER_DIRS
+                .iter()
+                .copied()
+                .find(|container| immediate_child_under(&scope.path, container))
+            {
+                by_container.entry(container).or_default().push(scope);
+            } else {
+                top_level.push(scope);
+            }
+        }
+
+        let mut rows: Vec<(String, String)> = Vec::new();
+        let mut is_compacted = false;
+        let format_scope = |scope: &DirectorySummary| {
+            let languages = format_languages(self.languages.get(&scope.path));
+            format!(
                 "- {} ({} files, {} symbols) — languages: {}",
                 scope.path, scope.file_count, scope.symbol_count, languages
+            )
+        };
+
+        for (container, children) in by_container {
+            if children.len() > CONTAINER_COMPACT_THRESHOLD {
+                is_compacted = true;
+                let files: usize = children.iter().map(|s| s.file_count).sum();
+                let symbols: usize = children.iter().map(|s| s.symbol_count).sum();
+                let mut by_size = children.clone();
+                by_size.sort_by(|left, right| {
+                    right
+                        .file_count
+                        .cmp(&left.file_count)
+                        .then(right.symbol_count.cmp(&left.symbol_count))
+                        .then(left.path.cmp(&right.path))
+                });
+                let preview: Vec<&str> = by_size
+                    .iter()
+                    .take(CONTAINER_PREVIEW_SCOPES)
+                    .map(|s| s.path.as_str())
+                    .collect();
+                let omitted = children.len().saturating_sub(preview.len());
+                let languages = format_languages(self.container_languages.get(container));
+                let key = format!("{container}/*");
+                let line = format!(
+                    "- {key} ({} scopes, {files} files, {symbols} symbols; largest: {}, +{omitted} more) — languages: {languages}",
+                    children.len(),
+                    preview.join(", "),
+                );
+                rows.push((key, line));
+            } else {
+                for scope in children {
+                    rows.push((scope.path.clone(), format_scope(scope)));
+                }
+            }
+        }
+
+        let mut omitted_top_level: Option<(usize, usize, usize)> = None;
+        if top_level.len() > TOP_LEVEL_COMPACT_THRESHOLD {
+            is_compacted = true;
+            let mut by_size = top_level;
+            by_size.sort_by(|left, right| {
+                right
+                    .file_count
+                    .cmp(&left.file_count)
+                    .then(right.symbol_count.cmp(&left.symbol_count))
+                    .then(left.path.cmp(&right.path))
+            });
+            for scope in by_size.iter().take(TOP_LEVEL_COMPACT_KEEP) {
+                rows.push((scope.path.clone(), format_scope(scope)));
+            }
+            let rest = &by_size[TOP_LEVEL_COMPACT_KEEP..];
+            omitted_top_level = Some((
+                rest.len(),
+                rest.iter().map(|s| s.file_count).sum(),
+                rest.iter().map(|s| s.symbol_count).sum(),
+            ));
+        } else {
+            for scope in top_level {
+                rows.push((scope.path.clone(), format_scope(scope)));
+            }
+        }
+
+        rows.sort_by(|left, right| left.0.cmp(&right.0));
+        for (_, line) in rows {
+            writeln!(formatter, "{line}")?;
+        }
+        if let Some((count, files, symbols)) = omitted_top_level {
+            writeln!(
+                formatter,
+                "- ... ({count} smaller top-level scopes, {files} files, {symbols} symbols)"
+            )?;
+        }
+        if is_compacted {
+            writeln!(formatter)?;
+            writeln!(
+                formatter,
+                "_Compact scope view ({} selectable scopes total). Use repo-wide `search` or `find` to discover specific scopes; every child path under a summarized container remains a valid `workspace_scope`._",
+                self.scopes.len()
             )?;
         }
         Ok(())
@@ -317,4 +444,119 @@ pub fn generate_root_view(
     files: &[std::sync::Arc<crate::parser::ExtractedFile>],
 ) -> Option<String> {
     WorkspaceCatalog::new(files).root_view()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::{CodeRange, ExtractedFile, ExtractedSymbol, SymbolFlags};
+    use std::sync::Arc;
+
+    fn mock_file(path: &str, sym: &str) -> Arc<ExtractedFile> {
+        Arc::new(ExtractedFile {
+            file_path: path.to_string(),
+            total_lines: 10,
+            symbols: vec![ExtractedSymbol {
+                name: sym.to_string(),
+                kind: "fn".to_string(),
+                range: CodeRange {
+                    start_line: 1,
+                    start_col: 1,
+                    end_line: 1,
+                    end_col: 10,
+                },
+                docstring: None,
+                flags: SymbolFlags {
+                    has_todo: false,
+                    has_fixme: false,
+                    is_test: false,
+                    is_exported: true,
+                    is_deprecated: false,
+                },
+                owner: None,
+            }],
+            literals: Vec::new(),
+            docstrings: Vec::new(),
+            member_names: Vec::new(),
+            navigation: None,
+        })
+    }
+
+    #[test]
+    fn large_workspace_container_compacts_while_preserving_selection_and_top_level_roots() {
+        let mut files = vec![
+            mock_file("pkg/core.go", "run"),
+            mock_file("public/app.ts", "mount"),
+            mock_file("examples/demo.rs", "main"),
+        ];
+        for idx in 0..35 {
+            let count = if idx == 7 {
+                5
+            } else if idx == 2 {
+                3
+            } else {
+                1
+            };
+            for f in 0..count {
+                files.push(mock_file(
+                    &format!("crates/bevy_mod_{idx:02}/src/f{f}.rs"),
+                    &format!("sym_{idx}_{f}"),
+                ));
+            }
+        }
+        let catalog = WorkspaceCatalog::new(&files);
+        let rendered = catalog.root_view().expect("monorepo catalog renders");
+        assert!(rendered.contains("- crates/* (35 scopes,"), "{rendered}");
+        assert!(
+            rendered.contains("largest: crates/bevy_mod_07, crates/bevy_mod_02,"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("- pkg (1 files, 1 symbols)"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("- public (1 files, 1 symbols)"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Use repo-wide `search` or `find`"),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains("- crates/bevy_mod_30 ("),
+            "individual small crates should not be dumped verbatim:\n{rendered}"
+        );
+        // Every summarized crate remains selectable by path or unique basename.
+        assert_eq!(
+            catalog.scope_for_input("crates/bevy_mod_30").as_deref(),
+            Some("crates/bevy_mod_30")
+        );
+        assert_eq!(
+            catalog.scope_for_input("bevy_mod_30").as_deref(),
+            Some("crates/bevy_mod_30")
+        );
+    }
+
+    #[test]
+    fn small_and_medium_monorepos_keep_every_scope_verbatim() {
+        let files = vec![
+            mock_file("apps/provisioning/sync.go", "sync"),
+            mock_file("apps/dashboard/view.go", "view"),
+            mock_file("packages/grafana-ui/button.ts", "Button"),
+            mock_file("pkg/server.go", "serve"),
+            mock_file("public/index.ts", "boot"),
+        ];
+        let catalog = WorkspaceCatalog::new(&files);
+        let rendered = catalog.root_view().expect("monorepo catalog renders");
+        assert!(
+            rendered.contains("- apps/provisioning (1 files, 1 symbols) — languages: go 1"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("- pkg (1 files, 1 symbols) — languages: go 1"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("Compact scope view"), "{rendered}");
+    }
 }

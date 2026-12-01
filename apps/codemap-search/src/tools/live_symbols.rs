@@ -21,6 +21,205 @@ mod structure;
 
 use super::live_options::{LiveOptions, LiveView};
 use crate::index::EngineSupervisor;
+use std::cell::{OnceCell, RefCell};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Upper bound on reusing a thread-local warm `SourceResolver` across consecutive trailer lookups
+/// for the exact same snapshot generation, workspace root, and config stamp.
+const RESOLVER_CACHE_TTL: Duration = Duration::from_secs(300);
+static NEXT_RESOLVER_CACHE_ID: AtomicU64 = AtomicU64::new(1);
+
+/// A trailer computed once at its full cap, together with an optional zero-I/O formatter for
+/// shrinking to a tighter fair-share byte cap without re-running expensive lookups.
+pub(super) struct ComputedTrailer {
+    pub(super) text: String,
+    shrink: Option<Box<dyn Fn(usize) -> Option<String>>>,
+}
+
+impl ComputedTrailer {
+    pub(super) fn fixed(text: String) -> Self {
+        Self { text, shrink: None }
+    }
+
+    pub(super) fn resizable(
+        text: String,
+        shrink: impl Fn(usize) -> Option<String> + 'static,
+    ) -> Self {
+        Self {
+            text,
+            shrink: Some(Box::new(shrink)),
+        }
+    }
+
+    fn fit(&self, cap: usize) -> Option<String> {
+        if self.text.len() <= cap {
+            return Some(self.text.clone());
+        }
+        self.shrink.as_ref().and_then(|f| f(cap))
+    }
+}
+
+/// Shared snapshot/resolver context passed to `outside_callers`, `outside_callees`, and
+/// `importers` so every trailer and every range of a multi-range `read` reuses one warm
+/// `SourceResolver` and Cargo crate graph.
+struct SharedTrailerContext<'a, 'r> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    cache_id: u64,
+    snapshot: &'a Arc<crate::index::PublishedIndexSnapshot>,
+    files: &'r [Arc<crate::parser::ExtractedFile>],
+    root: &'a Path,
+    filter: &'a crate::callers::test_code::TestCodeFilter,
+    resolver: &'a crate::callers::resolution::SourceResolver<'r>,
+    rust_crates: &'a OnceCell<crate::callers::RustCrateGraph>,
+}
+
+struct CachedResolver {
+    // SAFETY: Declared FIRST so Rust's guaranteed declaration-order drop drops `resolver` before
+    // `_codemap`, `_root`, and `_snapshot`. Every `'static` borrow inside `resolver` and `files`
+    // points into immutable heap allocations kept alive by those `Arc` owners. Using `Arc` (never
+    // `Box`) keeps shared references valid across moves under Stacked/Tree Borrows.
+    resolver: crate::callers::resolution::SourceResolver<'static>,
+    files: &'static [Arc<crate::parser::ExtractedFile>],
+    rust_crates: OnceCell<crate::callers::RustCrateGraph>,
+    cache_id: u64,
+    snapshot_ptr: usize,
+    generation: u64,
+    config_stamp: String,
+    created_at: Instant,
+    _root: Arc<Path>,
+    _codemap: crate::index::CodemapSnapshot,
+    _snapshot: Arc<crate::index::PublishedIndexSnapshot>,
+}
+
+impl CachedResolver {
+    fn new(
+        snapshot: Arc<crate::index::PublishedIndexSnapshot>,
+        root: &Path,
+        config_stamp: String,
+    ) -> Self {
+        let cache_id = NEXT_RESOLVER_CACHE_ID.fetch_add(1, Ordering::Relaxed);
+        let snapshot_ptr = Arc::as_ptr(&snapshot) as usize;
+        let generation = snapshot.generation();
+        let codemap = snapshot.codemap();
+        let root: Arc<Path> = Arc::from(root);
+        let call_lookup_ptr: *const crate::callers::CallLookup = snapshot.call_lookup();
+        let impls_ptr: *const crate::implementations::ImplementationIndex =
+            snapshot.implementations();
+        let files_slice_ptr: *const [Arc<crate::parser::ExtractedFile>] = codemap.as_slice();
+        let root_ptr: *const Path = Arc::as_ptr(&root);
+        // SAFETY: All four targets live inside heap allocations owned by `_codemap`, `_root`, and
+        // `_snapshot`, which stay immutable and drop strictly after `resolver`. `CachedResolver`
+        // stays thread-local and callers only receive existential scoped borrows (`'_, '_`).
+        let (files, resolver) = unsafe {
+            let files = &*files_slice_ptr;
+            let resolver = crate::callers::resolution::SourceResolver::with_lookup(
+                files,
+                &*root_ptr,
+                &*call_lookup_ptr,
+            )
+            .with_implementations(&*impls_ptr);
+            (files, resolver)
+        };
+        Self {
+            resolver,
+            files,
+            rust_crates: OnceCell::new(),
+            cache_id,
+            snapshot_ptr,
+            generation,
+            config_stamp,
+            created_at: Instant::now(),
+            _root: root,
+            _codemap: codemap,
+            _snapshot: snapshot,
+        }
+    }
+}
+
+thread_local! {
+    static RESOLVER_CACHE: RefCell<Option<CachedResolver>> = const { RefCell::new(None) };
+}
+
+fn resolver_cache_stamp() -> String {
+    let cfg = crate::config::get();
+    format!(
+        "{:?}|{}|{:?}|{}|{:?}|{}|{}",
+        cfg.analysis_target_os,
+        cfg.should_include_test_code,
+        cfg.test_code_rules,
+        cfg.max_file_size,
+        cfg.excluded_directories,
+        cfg.use_git_exclude,
+        cfg.is_read_outside_callers_enabled
+    )
+}
+
+fn with_shared_trailer_context<R>(
+    snapshot: &Arc<crate::index::PublishedIndexSnapshot>,
+    root: &Path,
+    f: impl FnOnce(&SharedTrailerContext<'_, '_>) -> R,
+) -> R {
+    let filter = crate::callers::test_code::TestCodeFilter::from_config(root);
+    let snapshot_ptr = Arc::as_ptr(snapshot) as usize;
+    let generation = snapshot.generation();
+    let config_stamp = resolver_cache_stamp();
+    RESOLVER_CACHE.with(|cell| {
+        let updated = if let Ok(mut slot) = cell.try_borrow_mut() {
+            let is_valid = slot.as_ref().is_some_and(|cached| {
+                cached.snapshot_ptr == snapshot_ptr
+                    && cached.generation == generation
+                    && cached._root.as_ref() == root
+                    && cached.config_stamp == config_stamp
+                    && cached.created_at.elapsed() < RESOLVER_CACHE_TTL
+            });
+            if !is_valid {
+                *slot = Some(CachedResolver::new(
+                    Arc::clone(snapshot),
+                    root,
+                    config_stamp,
+                ));
+            }
+            true
+        } else {
+            false
+        };
+        if !updated {
+            let files = snapshot.codemap();
+            let resolver = crate::callers::resolution::SourceResolver::with_lookup(
+                &files,
+                root,
+                snapshot.call_lookup(),
+            )
+            .with_implementations(snapshot.implementations());
+            let rust_crates = OnceCell::new();
+            let ctx = SharedTrailerContext {
+                cache_id: 0,
+                snapshot,
+                files: &files,
+                root,
+                filter: &filter,
+                resolver: &resolver,
+                rust_crates: &rust_crates,
+            };
+            return f(&ctx);
+        }
+        let guard = cell.borrow();
+        let cached = guard.as_ref().expect("resolver cache populated above");
+        let ctx = SharedTrailerContext {
+            cache_id: cached.cache_id,
+            snapshot: &cached._snapshot,
+            files: cached.files,
+            root: cached._root.as_ref(),
+            filter: &filter,
+            resolver: &cached.resolver,
+            rust_crates: &cached.rust_crates,
+        };
+        f(&ctx)
+    })
+}
 
 pub(super) const PAYLOAD_BYTE_CAP: usize = 8192;
 const OUTLINED_FILE_LIMIT: usize = 8;
@@ -287,71 +486,98 @@ fn collect_fair_trailers(
     if !output.should_list_outside_callers || total_budget < 128 {
         return Vec::new();
     }
-    let query = |idx: usize, cap: usize| -> Option<String> {
-        let cap = cap.min(total_budget.saturating_sub(1));
-        match idx {
-            0 => outside_callers::trailer(engine, output, cap),
-            1 => outside_callees::trailer(engine, output, cap),
-            2 => implementations_trailer::trailer(engine, output, cap),
-            3 => shared_keys::trailer(engine, output, cap),
-            _ => importers::trailer(engine, output, cap),
+    let run = |shared: Option<&SharedTrailerContext<'_, '_>>| -> Vec<String> {
+        let query = |idx: usize, cap: usize| -> Option<ComputedTrailer> {
+            let cap = cap.min(total_budget.saturating_sub(1));
+            match idx {
+                0 => outside_callers::compute_with_resolver(engine, output, cap, shared),
+                1 => outside_callees::compute_with_resolver(engine, output, cap, shared),
+                2 => implementations_trailer::trailer(engine, output, cap)
+                    .map(ComputedTrailer::fixed),
+                3 => shared_keys::trailer(engine, output, cap).map(ComputedTrailer::fixed),
+                _ => importers::compute_with_resolver(engine, output, cap, shared),
+            }
+        };
+        let computed: [Option<ComputedTrailer>; 5] = [
+            query(0, caps[0]),
+            query(1, caps[1]),
+            query(2, caps[2]),
+            query(3, caps[3]),
+            query(4, caps[4]),
+        ];
+        let mut results: [Option<String>; 5] = [
+            computed[0].as_ref().map(|c| c.text.clone()),
+            computed[1].as_ref().map(|c| c.text.clone()),
+            computed[2].as_ref().map(|c| c.text.clone()),
+            computed[3].as_ref().map(|c| c.text.clone()),
+            computed[4].as_ref().map(|c| c.text.clone()),
+        ];
+        let total_bytes: usize = results
+            .iter()
+            .flatten()
+            .map(|trailer| trailer.len() + 1)
+            .sum();
+        if total_bytes > total_budget {
+            let mut remaining_budget = total_budget;
+            let mut active: Vec<usize> = (0..5).filter(|&idx| results[idx].is_some()).collect();
+            let mut alloc = [0usize; 5];
+            while !active.is_empty() {
+                let share = remaining_budget / active.len();
+                let mut locked_any = false;
+                let mut next_active = Vec::with_capacity(active.len());
+                for idx in active {
+                    let size = results[idx].as_ref().map_or(0, |t| t.len() + 1);
+                    if size <= share {
+                        alloc[idx] = size;
+                        remaining_budget = remaining_budget.saturating_sub(size);
+                        locked_any = true;
+                    } else {
+                        next_active.push(idx);
+                    }
+                }
+                if !locked_any {
+                    let extra = remaining_budget % next_active.len();
+                    for (pos, idx) in next_active.into_iter().enumerate() {
+                        alloc[idx] = share + usize::from(pos < extra);
+                    }
+                    break;
+                }
+                active = next_active;
+            }
+            for (idx, slot) in results.iter_mut().enumerate() {
+                if slot.as_ref().is_some_and(|t| t.len() + 1 > alloc[idx]) {
+                    let cap = alloc[idx].saturating_sub(1);
+                    *slot = if cap < 128 {
+                        None
+                    } else if computed[idx].as_ref().is_some_and(|c| c.shrink.is_some()) {
+                        computed[idx].as_ref().and_then(|c| c.fit(cap))
+                    } else {
+                        query(idx, cap).map(|c| c.text)
+                    };
+                }
+            }
         }
+        let mut used = 0usize;
+        let mut out = Vec::new();
+        for trailer in results.into_iter().flatten() {
+            if used + trailer.len() < total_budget {
+                used += trailer.len() + 1;
+                out.push(trailer);
+            }
+        }
+        out
     };
-    let mut results: [Option<String>; 5] = [
-        query(0, caps[0]),
-        query(1, caps[1]),
-        query(2, caps[2]),
-        query(3, caps[3]),
-        query(4, caps[4]),
-    ];
-    let total_bytes: usize = results
-        .iter()
-        .flatten()
-        .map(|trailer| trailer.len() + 1)
-        .sum();
-    if total_bytes > total_budget {
-        let mut remaining_budget = total_budget;
-        let mut active: Vec<usize> = (0..5).filter(|&idx| results[idx].is_some()).collect();
-        let mut alloc = [0usize; 5];
-        while !active.is_empty() {
-            let share = remaining_budget / active.len();
-            let mut locked_any = false;
-            let mut next_active = Vec::with_capacity(active.len());
-            for idx in active {
-                let size = results[idx].as_ref().map_or(0, |t| t.len() + 1);
-                if size <= share {
-                    alloc[idx] = size;
-                    remaining_budget = remaining_budget.saturating_sub(size);
-                    locked_any = true;
-                } else {
-                    next_active.push(idx);
-                }
-            }
-            if !locked_any {
-                let extra = remaining_budget % next_active.len();
-                for (pos, idx) in next_active.into_iter().enumerate() {
-                    alloc[idx] = share + usize::from(pos < extra);
-                }
-                break;
-            }
-            active = next_active;
-        }
-        for (idx, slot) in results.iter_mut().enumerate() {
-            if slot.as_ref().is_some_and(|t| t.len() + 1 > alloc[idx]) {
-                let cap = alloc[idx].saturating_sub(1);
-                *slot = if cap >= 128 { query(idx, cap) } else { None };
-            }
+    if engine.is_active()
+        && !engine.is_warming()
+        && !engine.is_dead()
+        && engine.last_error().is_none()
+    {
+        if let Ok(root) = crate::workspace::root_dir() {
+            let snapshot = engine.published_snapshot();
+            return with_shared_trailer_context(&snapshot, &root, |shared| run(Some(shared)));
         }
     }
-    let mut used = 0usize;
-    let mut out = Vec::new();
-    for trailer in results.into_iter().flatten() {
-        if used + trailer.len() < total_budget {
-            used += trailer.len() + 1;
-            out.push(trailer);
-        }
-    }
-    out
+    run(None)
 }
 
 /// Source rows stay byte-for-byte compatible; a read window may end with its outside callers.
@@ -526,4 +752,44 @@ pub(crate) fn prepare(
         capture,
         copies,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_trailer_context_reuses_resolver_across_ranges_and_invalidates_on_new_snapshot() {
+        let root_a = tempfile::tempdir().unwrap();
+        let root_b = tempfile::tempdir().unwrap();
+        let snap1 = Arc::new(crate::index::PublishedIndexSnapshot::empty());
+        let snap2 = Arc::new(crate::index::PublishedIndexSnapshot::empty());
+
+        let first_id = with_shared_trailer_context(&snap1, root_a.path(), |ctx| {
+            let _ = ctx
+                .rust_crates
+                .get_or_init(|| importers::RustCrateGraph::build(ctx.root, ctx.files));
+            ctx.cache_id
+        });
+        // A second range on the same snapshot and root reuses the exact warm SourceResolver and
+        // initialized Cargo crate graph without reallocating.
+        let second_id = with_shared_trailer_context(&snap1, root_a.path(), |ctx| {
+            assert!(ctx.rust_crates.get().is_some());
+            ctx.cache_id
+        });
+        assert_eq!(first_id, second_id);
+
+        // A new snapshot generation or different workspace root invalidates the cached resolver.
+        let new_snap_id = with_shared_trailer_context(&snap2, root_a.path(), |ctx| {
+            assert!(ctx.rust_crates.get().is_none());
+            ctx.cache_id
+        });
+        assert_ne!(first_id, new_snap_id);
+
+        let new_root_id = with_shared_trailer_context(&snap2, root_b.path(), |ctx| {
+            assert!(ctx.rust_crates.get().is_none());
+            ctx.cache_id
+        });
+        assert_ne!(new_snap_id, new_root_id);
+    }
 }

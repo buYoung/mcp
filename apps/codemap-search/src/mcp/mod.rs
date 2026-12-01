@@ -182,7 +182,14 @@ fn read_narrowing(arguments: Option<&Value>, response: &Value, bytes: usize, cap
     };
     let mut line_numbers = response_texts(response)
         .flat_map(str::lines)
-        .filter_map(|line| line.trim_start().split_once('→')?.0.parse::<usize>().ok());
+        .filter_map(|line| {
+            line.split_once('|')
+                .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                .or_else(|| line.trim_start().split_once('→'))?
+                .0
+                .parse::<usize>()
+                .ok()
+        });
     let Some(first_line) = line_numbers.next() else {
         return format!("Continue with {expansion_hint}a narrower window.");
     };

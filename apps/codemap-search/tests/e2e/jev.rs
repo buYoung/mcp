@@ -816,11 +816,11 @@ async fn test_jev_omitted_bodies_restore_through_read_and_retained_lines_are_ver
             .await
             .unwrap();
         let restored = response_text(&restored);
-        assert!(restored.contains("10→export function dropMe(input: string): string {"), "{restored}");
+        assert!(restored.contains("10|export function dropMe(input: string): string {"), "{restored}");
         for line in BUDGET_TS.lines().skip(10).take(5) {
             assert!(restored.contains(line), "{line:?} not restored:\n{restored}");
         }
-        assert!(restored.contains("15→}"), "{restored}");
+        assert!(restored.contains("15|}"), "{restored}");
         assert!(!restored.contains("keepMe"), "the note's window covers exactly the omitted body: {restored}");
     })
     .await;
@@ -959,7 +959,7 @@ async fn test_jev_named_window_read_keeps_the_requested_body_without_the_caller_
     let evaluator = Arc::new(body_judge(&[]));
     with_in_process_server(temp.path(), Some(evaluator), |mut client| async move {
         let arguments = json!({ "file_path": "src/budget.ts", "offset": 1, "limit": 8, "view": "source", "include_seen": true });
-        let header = "[Callers from outside this window";
+        let header = "[Outside callers]";
         // Without Jev the window ends with its outside caller once the index is ready.
         let started = std::time::Instant::now();
         let plain = loop {
@@ -979,7 +979,7 @@ async fn test_jev_named_window_read_keeps_the_requested_body_without_the_caller_
             .unwrap();
         let filtered = response_text(&filtered);
         assert!(!filtered.contains(header), "{filtered}");
-        assert!(filtered.contains("1→export function keepMe"), "{filtered}");
+        assert!(filtered.contains("1|export function keepMe"), "{filtered}");
     })
     .await;
 }

@@ -527,16 +527,46 @@ impl TestCodeFilter {
         Cow::Owned(filtered)
     }
 
-    pub(crate) fn mask_source(&self, file_path: &str, source: &mut [u8]) {
+    pub(crate) fn filter_extracted(&self, file_path: &str, extracted: &mut ExtractedFile) {
+        let regions = self.regions(file_path);
+        if regions.is_empty() {
+            return;
+        }
+        extracted
+            .symbols
+            .retain(|symbol| !is_in_test_region(&regions, &symbol.range));
+        if let Some(navigation) = &mut extracted.navigation {
+            navigation
+                .calls
+                .retain(|site| !is_in_test_region(&regions, &site.range));
+            navigation
+                .references
+                .retain(|site| !is_in_test_region(&regions, &site.range));
+            navigation
+                .local_bindings
+                .retain(|site| !is_in_test_region(&regions, &site.range));
+            navigation
+                .imports
+                .retain(|site| !is_in_test_region(&regions, &site.range));
+            navigation
+                .renamed_exports
+                .retain(|site| !is_in_test_region(&regions, &site.range));
+        }
+    }
+
+    pub(crate) fn mask_source(&self, file_path: &str, source: &mut [u8]) -> bool {
+        let mut changed = false;
         for region in self.regions(file_path).iter() {
             let start = region.start_byte.min(source.len());
             let end = region.end_byte.min(source.len());
             for byte in &mut source[start..end] {
-                if *byte != b'\n' && *byte != b'\r' {
+                if *byte != b'\n' && *byte != b'\r' && *byte != b' ' {
                     *byte = b' ';
+                    changed = true;
                 }
             }
         }
+        changed
     }
 }
 

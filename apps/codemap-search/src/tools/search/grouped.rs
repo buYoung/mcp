@@ -992,6 +992,7 @@ impl FileOutput {
 pub(super) struct RelationOptions {
     pub should_include_calls: bool,
     pub should_include_events: bool,
+    pub should_filter_test_code: bool,
     pub byte_cap: usize,
 }
 
@@ -1008,6 +1009,7 @@ pub(super) fn plan_relation_insertions(
     let RelationOptions {
         should_include_calls,
         should_include_events,
+        should_filter_test_code,
         byte_cap: cap,
     } = options;
     let mut remaining = cap
@@ -1015,6 +1017,8 @@ pub(super) fn plan_relation_insertions(
         .min(cap / 2)
         .min(crate::tools::live_symbols::PAYLOAD_BYTE_CAP);
     let root = crate::workspace::root_dir().unwrap_or_default();
+    let test_filter = should_filter_test_code
+        .then(|| crate::callers::test_code::TestCodeFilter::from_config(&root));
     let mut insertions = Vec::new();
     let mut shown_routes = crate::events::ShownRoutes::default();
     for (file_number, file) in files.iter().enumerate() {
@@ -1049,6 +1053,7 @@ pub(super) fn plan_relation_insertions(
                 snapshot,
                 snapshot.records_for_result_paths(&result_paths),
                 scope,
+                test_filter.as_ref(),
                 section_cap,
             );
             let other_cap = section_cap.saturating_sub(relations.len() + 32);
@@ -1291,6 +1296,7 @@ mod tests {
                 RelationOptions {
                     should_include_calls: false,
                     should_include_events: false,
+                    should_filter_test_code: false,
                     byte_cap: primary.len() + remaining,
                 },
                 &mut display,

@@ -234,6 +234,186 @@ pub(crate) struct CallLookup {
     type_names: std::sync::Arc<OnceLock<HashSet<Box<str>>>>,
     /// Names declared or imported in the snapshot, with whether a trait/interface has the name.
     declared_names: std::sync::Arc<OnceLock<HashMap<Box<str>, bool>>>,
+    /// Language-partitioned call and owner file frequencies, built lazily on first callee trailer.
+    callee_fan_in: std::sync::Arc<OnceLock<CalleeFanIn>>,
+}
+
+/// Snapshot-wide language-partitioned call and owner file counts for ranking specific domain
+/// callees ahead of ubiquitous infrastructure primitives in `outside_callees`.
+#[derive(Debug, Default)]
+pub(crate) struct CalleeFanIn {
+    files_by_language: HashMap<&'static str, usize>,
+    call_files: HashMap<&'static str, HashMap<Box<str>, usize>>,
+    free_call_files: HashMap<&'static str, HashMap<Box<str>, usize>>,
+    owner_files: HashMap<&'static str, HashMap<Box<str>, usize>>,
+}
+
+fn base_owner_ident(owner: &str) -> &str {
+    let before_generic = owner.split('<').next().unwrap_or(owner).trim();
+    before_generic
+        .rsplit([':', '.'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(before_generic)
+}
+
+fn is_owner_ident_token(token: &str) -> bool {
+    !token.is_empty()
+        && !matches!(
+            token,
+            "self"
+                | "Self"
+                | "mut"
+                | "ref"
+                | "dyn"
+                | "impl"
+                | "fn"
+                | "const"
+                | "pub"
+                | "crate"
+                | "super"
+                | "let"
+                | "var"
+                | "type"
+                | "struct"
+                | "enum"
+                | "trait"
+                | "interface"
+        )
+}
+
+fn push_type_tokens<'a>(text: &'a str, out: &mut HashSet<&'a str>) {
+    for token in text.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+        if is_owner_ident_token(token) {
+            out.insert(token);
+        }
+    }
+}
+
+impl CalleeFanIn {
+    fn build(snapshot: &[std::sync::Arc<ExtractedFile>]) -> Self {
+        let mut fan_in = Self::default();
+        for file in snapshot {
+            let Some(lang) = language_family(Path::new(&file.file_path)) else {
+                continue;
+            };
+            *fan_in.files_by_language.entry(lang).or_default() += 1;
+
+            let mut seen_calls: HashSet<&str> = HashSet::new();
+            let mut seen_free_calls: HashSet<&str> = HashSet::new();
+            let mut seen_owners: HashSet<&str> = HashSet::new();
+
+            for symbol in &file.symbols {
+                if let Some(owner) = symbol.owner.as_deref() {
+                    let base = base_owner_ident(owner);
+                    if is_owner_ident_token(base) {
+                        seen_owners.insert(base);
+                    }
+                }
+                if crate::declarations::container(symbol) && is_owner_ident_token(&symbol.name) {
+                    seen_owners.insert(symbol.name.as_str());
+                }
+            }
+            if let Some(navigation) = &file.navigation {
+                for call in &navigation.calls {
+                    seen_calls.insert(call.name.as_str());
+                    if let Some(receiver) = call.receiver.as_deref() {
+                        push_type_tokens(receiver, &mut seen_owners);
+                    } else {
+                        seen_free_calls.insert(call.name.as_str());
+                    }
+                }
+                for import in &navigation.imports {
+                    if let Some(imported) = import.imported_name.as_deref() {
+                        if is_owner_ident_token(imported) {
+                            seen_owners.insert(imported);
+                        }
+                    }
+                    if is_owner_ident_token(&import.local_name) {
+                        seen_owners.insert(import.local_name.as_str());
+                    }
+                }
+                for binding in &navigation.local_bindings {
+                    if let Some(ty) = binding.type_name.as_deref() {
+                        push_type_tokens(ty, &mut seen_owners);
+                    }
+                    if let Some(ty) = binding.value_type.as_deref() {
+                        push_type_tokens(ty, &mut seen_owners);
+                    }
+                }
+                for reference in &navigation.references {
+                    if is_owner_ident_token(&reference.name) {
+                        seen_owners.insert(reference.name.as_str());
+                    }
+                }
+            }
+
+            let call_map = fan_in.call_files.entry(lang).or_default();
+            for name in seen_calls {
+                if let Some(count) = call_map.get_mut(name) {
+                    *count += 1;
+                } else {
+                    call_map.insert(name.into(), 1);
+                }
+            }
+            let free_map = fan_in.free_call_files.entry(lang).or_default();
+            for name in seen_free_calls {
+                if let Some(count) = free_map.get_mut(name) {
+                    *count += 1;
+                } else {
+                    free_map.insert(name.into(), 1);
+                }
+            }
+            let owner_map = fan_in.owner_files.entry(lang).or_default();
+            for owner in seen_owners {
+                if let Some(count) = owner_map.get_mut(owner) {
+                    *count += 1;
+                } else {
+                    owner_map.insert(owner.into(), 1);
+                }
+            }
+        }
+        fan_in
+    }
+
+    pub(crate) fn language_file_count(&self, target_path: &str) -> usize {
+        language_family(Path::new(target_path))
+            .and_then(|lang| self.files_by_language.get(lang).copied())
+            .unwrap_or(0)
+    }
+
+    /// Estimated workspace file fan-in for a resolved callee definition:
+    /// - for methods (`owner = Some(T)`): bounded by `min(files calling method name, files referencing owner T)`,
+    ///   preserving generic method names (`new`, `update`) on rare domain owners while flagging
+    ///   ubiquitous framework primitives (`Entity::read`, `Context::spawn`);
+    /// - for free functions (`owner = None`): distinct files invoking the name unqualified.
+    pub(crate) fn effective_fan_in(&self, target_path: &str, symbol: &ExtractedSymbol) -> usize {
+        let Some(lang) = language_family(Path::new(target_path)) else {
+            return 0;
+        };
+        match symbol.owner.as_deref() {
+            Some(owner) => {
+                let calls = self
+                    .call_files
+                    .get(lang)
+                    .and_then(|map| map.get(symbol.name.as_str()))
+                    .copied()
+                    .unwrap_or(0);
+                let owners = self
+                    .owner_files
+                    .get(lang)
+                    .and_then(|map| map.get(base_owner_ident(owner)))
+                    .copied()
+                    .unwrap_or(0);
+                calls.min(owners.max(1))
+            }
+            None => self
+                .free_call_files
+                .get(lang)
+                .and_then(|map| map.get(symbol.name.as_str()))
+                .copied()
+                .unwrap_or(0),
+        }
+    }
 }
 
 impl CallLookup {
@@ -282,6 +462,11 @@ impl CallLookup {
 
     pub(crate) fn file_index(&self, path: &str) -> Option<usize> {
         self.files_by_path.get(path).copied()
+    }
+
+    pub(crate) fn callee_fan_in(&self, snapshot: &[std::sync::Arc<ExtractedFile>]) -> &CalleeFanIn {
+        self.callee_fan_in
+            .get_or_init(|| CalleeFanIn::build(snapshot))
     }
 
     pub(super) fn has_navigation_calls(&self) -> bool {

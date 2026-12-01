@@ -70,7 +70,7 @@ async fn test_value_relationships_stay_removed_across_live_views_and_restart() {
             .unwrap();
         let output = text(&response);
         assert!(
-            output.contains("setup [function") && output.contains("6→export function setup"),
+            output.contains("setup [function") && output.contains("6|export function setup"),
             "{output}"
         );
         assert!(output.len() <= 16_384, "{}", output.len());
@@ -191,7 +191,7 @@ async fn test_live_diagnostics_distinguish_empty_excluded_and_stale_source() {
     );
     assert!(
         excluded.contains("excluded from the current index")
-            && excluded.contains("1→export function hidden"),
+            && excluded.contains("1|export function hidden"),
         "{excluded}"
     );
     std::fs::write(
@@ -316,10 +316,7 @@ async fn test_implementation_context_cli_views_refresh_and_restart() {
             assert!(output.starts_with(raw), "{output}");
             let trailer = output.strip_prefix(raw).unwrap();
             assert!(
-                trailer.is_empty()
-                    || trailer.starts_with(
-                        "\n[Implementations and overrides outside this window (static analysis)]\n"
-                    ),
+                trailer.is_empty() || trailer.starts_with("\n[Implementations]\n"),
                 "{output}"
             );
         }
@@ -635,9 +632,7 @@ async fn test_live_views_preserve_source_and_unresolved_totals() {
         match view {
             "source" => {
                 // Source rows stay byte-identical; the read window ends with outside callers.
-                let (rows, trailer) = out
-                    .split_once("\n[Callers from outside this window")
-                    .unwrap();
+                let (rows, trailer) = out.split_once("\n[Outside callers]").unwrap();
                 assert_eq!(rows, raw);
                 assert!(trailer.ends_with("\n- target L2: caller (L7)"), "{out}");
             }
@@ -687,13 +682,7 @@ async fn test_live_views_preserve_source_and_unresolved_totals() {
     );
     let alias = client.send_request("tools/call", call("read", serde_json::json!({"path":"src/lib.rs","startLine":"2","end-line":"6","view":"source"}))).await.unwrap();
     let alias = text(&alias);
-    assert_eq!(
-        alias
-            .split_once("\n[Callers from outside this window")
-            .unwrap()
-            .0,
-        raw
-    );
+    assert_eq!(alias.split_once("\n[Outside callers]").unwrap().0, raw);
     let schema = client
         .send_request("tools/list", serde_json::json!({}))
         .await
@@ -761,7 +750,7 @@ async fn test_read_outside_callers_are_capped_folded_and_configurable() {
     ])
     .unwrap();
     let mut client = McpClient::spawn(temp.path()).await.unwrap();
-    let header = "\n[Callers from outside this window";
+    let header = "\n[Outside callers]";
     let args = serde_json::json!({"file_path":"src/lib.rs","offset":1,"limit":16,"view":"source"});
     let first = client
         .send_tool_until(
@@ -840,7 +829,7 @@ async fn test_read_lists_importers_of_window_values_folded_and_configurable() {
     ])
     .unwrap();
     let mut client = McpClient::spawn(temp.path()).await.unwrap();
-    let header = "\n[Other files importing this window's declarations";
+    let header = "\n[Importers]";
     let args =
         serde_json::json!({"file_path":"src/registry.ts","offset":1,"limit":5,"view":"source"});
     let first = client
@@ -973,7 +962,7 @@ async fn test_read_lists_importers_in_every_supported_language() {
     files.push((".codemap/config.toml", &settings));
     let temp = create_mock_repo(&files).unwrap();
     let mut client = McpClient::spawn(temp.path()).await.unwrap();
-    let header = "\n[Other files importing this window's declarations";
+    let header = "\n[Importers]";
     let mut failures = Vec::new();
     for (path, _, expected) in cases.iter().filter(|(_, _, expected)| !expected.is_empty()) {
         let args =
@@ -1017,8 +1006,8 @@ async fn test_live_callable_expansion_deduplicates_and_uses_live_boundaries() {
         .unwrap();
     let expanded = client.send_request("tools/call",call("read",serde_json::json!({"file_path":"src/lib.rs","offset":3,"limit":1,"end_line":9,"expand":"callable","view":"source"}))).await.unwrap();
     let out = text(&expanded);
-    assert!(out.starts_with("     1→#[allow(dead_code)]"), "{out}");
-    assert!(out.ends_with("     5→}"), "{out}");
+    assert!(out.starts_with("1|#[allow(dead_code)]"), "{out}");
+    assert!(out.ends_with("5|}"), "{out}");
     assert!(!out.contains("neighbor"), "{out}");
     let first = client.send_request("tools/call",call("grep",serde_json::json!({"path":"src/lib.rs","pattern":"marker","-A":50,"-B":10,"head_limit":1,"view":"source"}))).await.unwrap();
     let out = text(&first);
@@ -1049,7 +1038,7 @@ async fn test_live_callable_expansion_deduplicates_and_uses_live_boundaries() {
         None => out.as_str(),
     };
     assert!(
-        rows.starts_with("     2→fn fresh()") && rows.ends_with("     4→}"),
+        rows.starts_with("2|fn fresh()") && rows.ends_with("4|}"),
         "{out}"
     );
     assert!(
@@ -1086,12 +1075,9 @@ async fn test_live_callable_shapes_and_unavailable_notices() {
     ] {
         let response=client.send_request("tools/call",call("read",serde_json::json!({"file_path":path,"offset":line,"expand":"callable","view":"source"}))).await.unwrap();
         let out = text(&response);
-        assert!(out.starts_with(&format!("{start:>6}→")), "{out}");
+        assert!(out.starts_with(&format!("{start}|")), "{out}");
         assert!(
-            out.lines()
-                .last()
-                .unwrap()
-                .starts_with(&format!("{end:>6}→")),
+            out.lines().last().unwrap().starts_with(&format!("{end}|")),
             "{out}"
         );
         assert!(
@@ -1103,7 +1089,7 @@ async fn test_live_callable_shapes_and_unavailable_notices() {
         let response=client.send_request("tools/call",call("read",serde_json::json!({"file_path":path,"offset":1,"limit":1,"expand":"callable","view":"source"}))).await.unwrap();
         let out = text(&response);
         assert!(
-            out.contains("Callable expansion unavailable") && out.contains("     1→"),
+            out.contains("Callable expansion unavailable") && out.contains("1|"),
             "{path}: {out}"
         );
     }
@@ -1240,7 +1226,7 @@ async fn test_live_context_includes_callee_locations_and_constant_values() {
         "source window must stay unchanged: {raw}"
     );
     assert!(
-        raw.contains("8→    let text = \"TEXT_ONLY\"; // TEXT_ONLY"),
+        raw.contains("8|    let text = \"TEXT_ONLY\"; // TEXT_ONLY"),
         "{raw}"
     );
 
@@ -1304,7 +1290,7 @@ async fn test_live_constant_context_respects_the_read_output_budget() {
     assert!(out.contains("[Symbol context budget:"), "{out}");
     assert_eq!(
         out.split_once("\n### results\n").unwrap().1.trim_end(),
-        "   101→fn consume_values() {"
+        "101|fn consume_values() {"
     );
 }
 
@@ -1403,10 +1389,7 @@ async fn test_read_basic_arrow_format() {
         .await
         .unwrap();
     let out = text(&resp);
-    assert!(
-        out.contains('\u{2192}'),
-        "expected arrow line numbers: {out:?}"
-    );
+    assert!(out.contains("1|"), "expected compact line numbers: {out:?}");
     assert!(out.contains("run_engine"), "expected file content: {out:?}");
     assert!(
         out.starts_with("# codemap-search\n")
@@ -1417,7 +1400,7 @@ async fn test_read_basic_arrow_format() {
                 .lines()
                 .next()
                 .unwrap()
-                .contains("1\u{2192}"),
+                .starts_with("1|"),
         "symbol context should precede the numbered source results: {out:?}"
     );
 
@@ -1465,13 +1448,14 @@ async fn test_read_offset_and_limit() {
         .await
         .unwrap();
     let out = text(&resp);
+    let raw_results = out.split_once("\n### results\n").unwrap().1;
     assert_eq!(
-        out.matches('\u{2192}').count(),
+        raw_results.lines().count(),
         1,
         "exactly one line expected: {out:?}"
     );
     assert!(
-        out.contains("2\u{2192}"),
+        raw_results.starts_with("2|"),
         "line number should be 2: {out:?}"
     );
     assert!(
@@ -1642,7 +1626,7 @@ async fn test_non_utf8_source_explains_index_exclusion_without_hiding_read() {
     let out = text(&resp);
     assert!(!is_error(&resp), "{resp}");
     assert!(
-        out.contains("1→// legacy �") && out.contains("2→pub fn excluded_encoding()"),
+        out.contains("1|// legacy �") && out.contains("2|pub fn excluded_encoding()"),
         "{out}"
     );
     assert!(!out.contains("No indexed declaration or callable"), "{out}");
@@ -2173,7 +2157,7 @@ async fn test_macro_expansion_reaches_search_read_and_refreshes_header_changes()
         .unwrap();
     let read = text(&read);
     assert!(read.contains("chosen_v1 [function"), "{read}");
-    assert!(read.contains("2→DECLARE(chosen);"), "{read}");
+    assert!(read.contains("2|DECLARE(chosen);"), "{read}");
     assert!(read.contains("Macro expansion:"), "{read}");
     assert!(read.contains("macro expansion]"), "{read}");
     // The original-source call on line 3 resolves to the generated declaration.

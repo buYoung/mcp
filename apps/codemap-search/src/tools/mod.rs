@@ -514,7 +514,7 @@ pub fn list_tools() -> Value {
                                 "limit": { "type": "integer", "description": "Max lines to read from offset. The 1-based inclusive 'end_line'/'end' aliases derive limit relative to the effective offset. String-typed numerics (e.g. \"228\") are accepted." },
                                 "ranges": {
                                     "type": "array", "minItems": 1, "maxItems": read::MAX_READ_RANGES,
-                                    "description": "Read several known file windows in one call, in order. Either file_path or ranges is required; using both is an error. Shared view/expand/include_seen and other presentation options apply to every item. Top-level offset/limit are not inherited. Item errors remain inline; the total byte budget may defer whole items with a continuation notice.",
+                                    "description": "Read several files or targeted windows in one call, in order; set offset/limit on large files to stay within the batch budget. Either file_path or ranges is required; using both is an error. Shared view/expand/include_seen and other presentation options apply to every item. Top-level offset/limit are not inherited. Item errors remain inline; the total byte budget may defer whole items with a continuation notice.",
                                     "items": {
                                         "type": "object",
                                         "properties": {
@@ -622,6 +622,10 @@ mod tests {
         // Read trailers now find callers and importers, so following them depends on the question.
         let old_trailer_sentence = "A read view=source may end with callers from outside the window for the functions it shows; follow them to find what reaches a function (entry points).";
         let new_trailer_sentence = "A read view=source may end with callers from outside the window for the functions it shows and with other files importing its declarations; these are static uses, so follow the ones the question needs to find what reaches or uses that code.";
+        // Conceptual/cross-subsystem discovery starts with search; compact/medium files can be
+        // read whole while large files use offset/limit windows.
+        let old_discovery_sentence = "For source-only text discovery, prefer grep view=source_grouped with expand=none; read view=source for missing ranges.";
+        let new_discovery_sentence = "For conceptual or cross-subsystem discovery, start with search; for exact-text scans, prefer grep view=source_grouped with expand=none; use read view=source for compact/medium target files or offset/limit windows on large files.";
         let original_common = r#"Use returned source evidence directly; read only missing ranges. A known file or line needs no intermediate overview. Stop when the requested facts are established. Partial, ambiguous or list-only results are incomplete evidence, and missing indexed declarations do not prove absent source. Analysis notices do not require rereading visible code. Follow explicit truncation or recovery notices; oversized bodies need smaller read windows.
 
 Within an MCP connection, search/read/grep omit unchanged source already delivered or repeated in the same response. Find returns its complete current result on every call. New source stays. One <--removed duplicated--> marker replaces repeats. Set include_seen=true to restore the current result, including after context loss. This rule is independent of Jev.
@@ -644,14 +648,18 @@ read/find/grep state their current filesystem permission: workspace confines pat
         assert_eq!(overview_sentence.chars().count(), 53);
         assert_eq!(old_trailer_sentence.chars().count(), 151);
         assert_eq!(new_trailer_sentence.chars().count(), 240);
+        assert_eq!(old_discovery_sentence.chars().count(), 118);
+        assert_eq!(new_discovery_sentence.chars().count(), 228);
         assert_eq!(
             common
                 .replace(new_sentence, old_sentence)
-                .replace(new_trailer_sentence, old_trailer_sentence),
+                .replace(new_trailer_sentence, old_trailer_sentence)
+                .replace(new_discovery_sentence, old_discovery_sentence),
             original_common.replace(overview_sentence, ""),
-            "all guidance outside the stop, overview and read trailer sentences must remain unchanged"
+            "all guidance outside the stop, overview, discovery and read trailer sentences must remain unchanged"
         );
         assert_eq!(common.matches(new_trailer_sentence).count(), 1);
+        assert_eq!(common.matches(new_discovery_sentence).count(), 1);
         assert_eq!(monorepo, expected_monorepo);
         assert_eq!(monorepo.chars().count(), 361);
         assert!(
@@ -662,9 +670,9 @@ read/find/grep state their current filesystem permission: workspace confines pat
         assert!(!common.contains(old_sentence));
         assert_eq!(
             common.chars().count(),
-            original_common.chars().count() + 178 - 53 + 89
+            original_common.chars().count() + 178 - 53 + 89 + 110
         );
-        assert_eq!(common.chars().count(), 2_439);
+        assert_eq!(common.chars().count(), 2_549);
 
         let expected = if crate::codemap::looks_like_monorepo_workspace() {
             format!("{common}\n\n{expected_monorepo}")

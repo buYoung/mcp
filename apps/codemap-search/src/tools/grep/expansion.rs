@@ -77,17 +77,20 @@ impl ExpansionPage {
         let ranges = source
             .ok_or_else(|| "live UTF-8 buffer unavailable or exceeds parsing input cap".to_string())
             .and_then(|source| callable::bounds(Path::new(path), source));
+        let file_reason = ranges.as_ref().err().cloned();
         let mut groups: BTreeMap<(usize, usize), (BTreeSet<usize>, Option<String>)> =
             BTreeMap::new();
         for hit in hits.iter().filter(|h| h.is_match) {
             let line = hit.line_number as usize;
-            let found = ranges
-                .as_ref()
-                .map_err(Clone::clone)
-                .and_then(|r| callable::containing(r, line));
-            let (key, reason) = match found {
-                Ok(r) => ((r.start, r.end), None),
-                Err(reason) => ((line, line), Some(reason)),
+            let (key, reason) = match &ranges {
+                Ok(r) => match callable::containing(r, line) {
+                    Ok(r) => ((r.start, r.end), None),
+                    // Ordinary non-callable matches (`use`, struct/type headers, comments, etc.)
+                    // fall back cleanly to the matched line without repeating a notice per row.
+                    Err(reason) if is_non_callable_reason(&reason) => ((line, line), None),
+                    Err(reason) => ((line, line), Some(reason)),
+                },
+                Err(reason) => ((line, line), Some(reason.clone())),
             };
             groups
                 .entry(key)
@@ -112,6 +115,7 @@ impl ExpansionPage {
                     .collect()
             })
             .unwrap_or_default();
+        let mut emitted_file_reason = false;
         for ((start, end), (matches, reason)) in groups {
             let index = self.total;
             self.total += 1;
@@ -123,7 +127,11 @@ impl ExpansionPage {
                 continue;
             }
             let mut text = String::new();
-            if let Some(reason) = reason.as_ref() {
+            let is_file_reason = reason.is_some() && reason == file_reason;
+            if let Some(reason) = reason
+                .as_ref()
+                .filter(|_| !(is_file_reason && emitted_file_reason))
+            {
                 text.push_str(&format!("[Callable expansion unavailable at {path}:{start}: {reason}. Showing matched source only.]\n"));
             }
             let mut has_omitted_columns = false;
@@ -208,6 +216,9 @@ impl ExpansionPage {
                 self.has_full_page = true;
                 continue;
             }
+            if is_file_reason {
+                emitted_file_reason = true;
+            }
             if !filter_rows.is_empty() {
                 if let Some(source) = source {
                     self.jev.add_source(path, source);
@@ -279,5 +290,114 @@ impl ExpansionPage {
             row.range.end = row.range.end.min(output.text.len());
         }
         output
+    }
+}
+
+fn is_non_callable_reason(reason: &str) -> bool {
+    reason == "no supported named callable body contains this line"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::live_options::LiveView;
+
+    fn hit(line_number: u64, text: &str) -> LineHit {
+        LineHit {
+            line_number,
+            text: text.to_string(),
+            source_byte_len: text.len(),
+            is_match: true,
+        }
+    }
+
+    #[test]
+    fn non_callable_lines_suppress_unavailable_spam_while_file_errors_emit_once() {
+        let rust_source = concat!(
+            "// ValueChange doc note\n",
+            "use crate::events::ValueChange;\n",
+            "pub struct Holder {\n",
+            "    pub change: ValueChange,\n",
+            "}\n",
+            "fn apply(value: ValueChange) {\n",
+            "    let _ = value;\n",
+            "}\n",
+        );
+        let rust_hits = [
+            hit(1, "// ValueChange doc note"),
+            hit(2, "use crate::events::ValueChange;"),
+            hit(4, "    pub change: ValueChange,"),
+            hit(6, "fn apply(value: ValueChange) {"),
+        ];
+        let mut page = ExpansionPage::new(0, 0, LiveView::Source);
+        page.add_file(
+            "src/widget.rs",
+            Some(rust_source.as_bytes()),
+            &rust_hits,
+            true,
+            0,
+            false,
+        );
+        let output = page.finish();
+        assert!(
+            !output.text.contains("Callable expansion unavailable"),
+            "{}",
+            output.text
+        );
+        assert!(
+            output
+                .text
+                .contains("src/widget.rs:1:// ValueChange doc note"),
+            "{}",
+            output.text
+        );
+        assert!(
+            output
+                .text
+                .contains("src/widget.rs:2:use crate::events::ValueChange;"),
+            "{}",
+            output.text
+        );
+        assert!(
+            output
+                .text
+                .contains("src/widget.rs:4:    pub change: ValueChange,"),
+            "{}",
+            output.text
+        );
+        // Matches inside a callable still expand the full callable body.
+        assert!(
+            output.text.contains("src/widget.rs-7-    let _ = value;"),
+            "{}",
+            output.text
+        );
+
+        // Files without a parser still note unavailability, at most once per file.
+        let txt_source = "alpha ValueChange\nbeta ValueChange\ngamma ValueChange\n";
+        let txt_hits = [
+            hit(1, "alpha ValueChange"),
+            hit(2, "beta ValueChange"),
+            hit(3, "gamma ValueChange"),
+        ];
+        let mut txt_page = ExpansionPage::new(0, 0, LiveView::Source);
+        txt_page.add_file(
+            "notes.txt",
+            Some(txt_source.as_bytes()),
+            &txt_hits,
+            true,
+            0,
+            false,
+        );
+        let txt_output = txt_page.finish();
+        assert_eq!(
+            txt_output
+                .text
+                .matches("Callable expansion unavailable")
+                .count(),
+            1,
+            "{}",
+            txt_output.text
+        );
+        assert!(txt_output.text.contains("notes.txt:3:gamma ValueChange"));
     }
 }

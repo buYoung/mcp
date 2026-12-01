@@ -31,6 +31,10 @@ fn parse_query_catching_panic(
 /// defining sources out of the top ranks; implementations should surface first (the test
 /// files stay in the results, just lower).
 const TEST_PATH_SCORE_WEIGHT: f32 = 0.3;
+/// Post-rank multiplier for files under `examples/` or `example/` directories unless the query
+/// explicitly requests an example or targets the example's path or symbol directly.
+const EXAMPLE_PATH_SCORE_WEIGHT: f32 = 0.3;
+const EXAMPLE_PATH_PATTERN: &str = r"(?i)(.*/)?(examples|example)/.*";
 const EXACT_PATH_SCORE_BOOST: f32 = 3.0;
 
 /// Post-rank multiplier when a query term exactly equals a discriminative symbol name
@@ -495,10 +499,206 @@ fn is_test_like_path(path: &str) -> bool {
     let file_name = lower.rsplit('/').next().unwrap_or(&lower);
     let stem = file_name.split('.').next().unwrap_or(file_name);
     in_test_dir
+        || stem == "test"
+        || stem == "tests"
         || stem.starts_with("test_")
         || stem.ends_with("_test")
+        || stem.ends_with("_tests")
+        || stem.ends_with("_test_helper")
+        || stem.ends_with("_test_helpers")
+        || stem.ends_with("_spec")
+        || stem.ends_with("_specs")
         || file_name.contains(".test.")
         || file_name.contains(".spec.")
+}
+
+/// True when the query explicitly asks for tests, specs, or benchmarks.
+fn query_requests_tests(query: &QueryTokens) -> bool {
+    let is_test_term = |term: &str| {
+        matches!(
+            term,
+            "test"
+                | "tests"
+                | "testing"
+                | "spec"
+                | "specs"
+                | "bench"
+                | "benches"
+                | "benchmark"
+                | "benchmarks"
+                | "pytest"
+                | "unittest"
+        )
+    };
+    query.tokens().iter().any(|token| is_test_term(token))
+        || query.raw_words().iter().any(|word| is_test_term(word))
+}
+
+struct InlineTestSplit {
+    had_excluded: bool,
+    excluded_symbols: Vec<ExtractedSymbol>,
+    excluded_literals: Vec<ExtractedLiteral>,
+}
+
+fn is_line_in_inline_test(
+    filter: &crate::callers::test_code::TestCodeFilter,
+    file_path: &str,
+    line: usize,
+    excluded_symbols: &[ExtractedSymbol],
+) -> bool {
+    let probe = crate::parser::CodeRange {
+        start_line: line,
+        start_col: 1,
+        end_line: line,
+        end_col: 1,
+    };
+    filter.is_excluded(file_path, &probe)
+        || excluded_symbols
+            .iter()
+            .any(|sym| sym.range.start_line <= line && line <= sym.range.end_line_inclusive())
+}
+
+/// Strips inline test-region symbols and literals (e.g. Rust `#[cfg(test)] mod tests`) from a
+/// non-test production candidate, leaving whole test files untouched so `is_test_like_path` and
+/// explicit test-file queries preserve their existing ranking behavior.
+fn strip_inline_test_items(
+    candidate: &mut CandidateFile,
+    filter: &crate::callers::test_code::TestCodeFilter,
+    root: &Path,
+) -> InlineTestSplit {
+    let rel_path = Path::new(&candidate.file_path)
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .unwrap_or(candidate.file_path.as_str());
+    if filter.is_file_excluded(rel_path) || is_test_like_path(rel_path) {
+        return InlineTestSplit {
+            had_excluded: false,
+            excluded_symbols: Vec::new(),
+            excluded_literals: Vec::new(),
+        };
+    }
+    let filter_path = if Path::new(&candidate.file_path).is_absolute() {
+        candidate.file_path.as_str()
+    } else {
+        rel_path
+    };
+    let mut kept_symbols = Vec::with_capacity(candidate.symbols.len());
+    let mut excluded_symbols = Vec::new();
+    for symbol in std::mem::take(&mut candidate.symbols) {
+        if filter.is_excluded(filter_path, &symbol.range) {
+            excluded_symbols.push(symbol);
+        } else {
+            kept_symbols.push(symbol);
+        }
+    }
+    candidate.symbols = kept_symbols;
+
+    let mut kept_literals = Vec::with_capacity(candidate.literals.len());
+    let mut excluded_literals = Vec::new();
+    for literal in std::mem::take(&mut candidate.literals) {
+        if is_line_in_inline_test(filter, filter_path, literal.line, &excluded_symbols) {
+            excluded_literals.push(literal);
+        } else {
+            kept_literals.push(literal);
+        }
+    }
+    candidate.literals = kept_literals;
+
+    InlineTestSplit {
+        had_excluded: !excluded_symbols.is_empty() || !excluded_literals.is_empty(),
+        excluded_symbols,
+        excluded_literals,
+    }
+}
+
+fn literal_matches_query(lit: &ExtractedLiteral, query_tokens: &QueryTokens) -> bool {
+    if query_tokens.is_empty() {
+        return false;
+    }
+    let lit_lower = lit.text.to_lowercase();
+    let term_match_count = query_tokens
+        .tokens()
+        .iter()
+        .filter(|term| lit_lower.contains((*term).as_str()))
+        .count();
+    term_match_count == query_tokens.tokens().len()
+        || query_tokens.contains_word(&lit_lower)
+        || (query_tokens.tokens().len() >= 3
+            && term_match_count >= partial_match_threshold(query_tokens.tokens().len()))
+}
+
+/// Counts how many distinct query tokens appear in a file's non-test (masked) source or path.
+/// Returns `None` when the file cannot be read on disk or the query has no word tokens so
+/// callers fail open rather than dropping valid results.
+fn production_query_token_coverage(
+    filter: &crate::callers::test_code::TestCodeFilter,
+    root: &Path,
+    file_path: &str,
+    query: &QueryTokens,
+) -> Option<usize> {
+    if query.tokens().is_empty() {
+        return None;
+    }
+    let full_path = root.join(file_path);
+    let mut bytes = std::fs::read(&full_path).ok()?;
+    filter.mask_source(file_path, &mut bytes);
+    let masked_lower = String::from_utf8_lossy(&bytes).to_lowercase();
+    let rel_path = Path::new(file_path)
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .unwrap_or(file_path);
+    let path_lower = rel_path.to_lowercase();
+    let covered = query
+        .tokens()
+        .iter()
+        .filter(|token| {
+            let term = (*token).as_str();
+            path_lower.contains(term) || masked_lower.contains(term)
+        })
+        .count();
+    Some(covered)
+}
+
+/// True for paths inside an `examples/` or `example/` directory (excluding the file basename).
+fn is_example_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    let mut parts = normalized.split('/');
+    let _file_name = parts.next_back();
+    parts.any(|segment| {
+        segment.eq_ignore_ascii_case("examples") || segment.eq_ignore_ascii_case("example")
+    })
+}
+
+/// True when the query explicitly mentions `example` or `examples`.
+fn query_requests_examples(query: &QueryTokens) -> bool {
+    query
+        .tokens()
+        .iter()
+        .any(|token| matches!(token.as_str(), "example" | "examples"))
+        || query
+            .raw_words()
+            .iter()
+            .any(|word| matches!(word.as_str(), "example" | "examples"))
+}
+
+/// True when a query word explicitly names a path with a directory separator matching `file_path`.
+fn has_slashed_path_target(file_path: &str, query: &QueryTokens) -> bool {
+    let file_path = file_path.to_lowercase();
+    query.raw_words().iter().any(|word| {
+        let word = word
+            .trim_matches(['`', '\'', '"', '(', ')', ','])
+            .trim_start_matches("./");
+        let word = word
+            .split_once(':')
+            .filter(|(_, line)| line.chars().all(|c| c.is_ascii_digit() || c == '-'))
+            .map_or(word, |(path, _)| path);
+        word.contains('/')
+            && (word == file_path
+                || file_path.ends_with(&format!("/{word}"))
+                || word.ends_with(&format!("/{file_path}")))
+    })
 }
 
 pub(super) fn restrict_to_scope(
@@ -581,20 +781,17 @@ fn explicit_path_recall_query(query: &QueryTokens, field: Field) -> Option<Box<d
         .map(|query| Box::new(query) as Box<dyn Query>)
 }
 
-fn has_explicit_target(
+fn has_exact_symbol_target(
     candidate: &CandidateFile,
     query_str: &str,
     query: &QueryTokens,
     name_frequencies: &HashMap<String, usize>,
 ) -> bool {
-    if has_explicit_path_target(&candidate.file_path, query) {
-        return true;
-    }
     let raw = query_str
         .trim()
         .trim_matches(['`', '\'', '"'])
         .to_lowercase();
-    if candidate.symbols.iter().any(|symbol| {
+    candidate.symbols.iter().any(|symbol| {
         let name = symbol.name.to_lowercase();
         raw == name
             || (whole_exact_name_hit(symbol, query)
@@ -604,9 +801,33 @@ fn has_explicit_target(
                     &candidate.file_path,
                     name_frequencies.get(&name).copied().unwrap_or(1),
                 ))
-    }) {
+    })
+}
+
+fn has_quoted_literal_target(candidate: &CandidateFile, query_str: &str) -> bool {
+    let quoted_query = query_str.to_lowercase();
+    candidate.literals.iter().any(|literal| {
+        let value = literal.text.to_lowercase();
+        !value.is_empty()
+            && ['"', '\'', '`']
+                .iter()
+                .any(|quote| quoted_query.contains(&format!("{quote}{value}{quote}")))
+    })
+}
+
+fn has_exact_symbol_or_literal_target(
+    candidate: &CandidateFile,
+    query_str: &str,
+    query: &QueryTokens,
+    name_frequencies: &HashMap<String, usize>,
+) -> bool {
+    if has_exact_symbol_target(candidate, query_str, query, name_frequencies) {
         return true;
     }
+    let raw = query_str
+        .trim()
+        .trim_matches(['`', '\'', '"'])
+        .to_lowercase();
     let quoted_query = query_str.to_lowercase();
     candidate.literals.iter().any(|literal| {
         let value = literal.text.to_lowercase();
@@ -616,6 +837,32 @@ fn has_explicit_target(
                     .iter()
                     .any(|quote| quoted_query.contains(&format!("{quote}{value}{quote}"))))
     })
+}
+
+fn has_explicit_target(
+    candidate: &CandidateFile,
+    query_str: &str,
+    query: &QueryTokens,
+    name_frequencies: &HashMap<String, usize>,
+) -> bool {
+    has_explicit_path_target(&candidate.file_path, query)
+        || has_exact_symbol_or_literal_target(candidate, query_str, query, name_frequencies)
+}
+
+/// True when an example file is explicitly targeted by the query (`example`/`examples`, a
+/// slashed path such as `examples/3d/solari.rs`, an exact symbol defined in it, or a quoted
+/// string literal). Bare single-word filename stems and unquoted multi-word demo UI/log literals
+/// in conceptual queries do NOT bypass example demotion.
+fn has_explicit_example_target(
+    candidate: &CandidateFile,
+    query_str: &str,
+    query: &QueryTokens,
+    name_frequencies: &HashMap<String, usize>,
+) -> bool {
+    query_requests_examples(query)
+        || has_slashed_path_target(&candidate.file_path, query)
+        || has_exact_symbol_target(candidate, query_str, query, name_frequencies)
+        || has_quoted_literal_target(candidate, query_str)
 }
 
 impl SearcherHandle {
@@ -676,6 +923,21 @@ impl SearcherHandle {
         }
 
         let query_tokens = QueryTokens::parse(query_str);
+        let should_filter_inline_tests =
+            !crate::config::get().should_include_test_code && !query_requests_tests(&query_tokens);
+        let inline_test_filter = should_filter_inline_tests.then(|| {
+            let root =
+                crate::workspace::root_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            (
+                crate::callers::test_code::TestCodeFilter::from_config(&root),
+                root,
+            )
+        });
+        let primary_fetch_limit = if inline_test_filter.is_some() {
+            limit.max(16)
+        } else {
+            limit
+        };
 
         // The shared tokenizer's plain term query. If the tokenizer found no identifier
         // terms, special characters become spaces. `None` means nothing is searchable.
@@ -719,7 +981,10 @@ impl SearcherHandle {
         };
 
         let query = restrict_to_scope(query, self.file_path_field, workspace_scope)?;
-        let top_docs = match searcher.search(&query, &TopDocs::with_limit(limit).order_by_score()) {
+        let top_docs = match searcher.search(
+            &query,
+            &TopDocs::with_limit(primary_fetch_limit).order_by_score(),
+        ) {
             Ok(top_docs) => top_docs,
             // A parsed query can still fail to run: tantivy 0.27 turns `symbol:*` into an
             // exists query that requires a fast field. Search its plain terms instead.
@@ -729,7 +994,10 @@ impl SearcherHandle {
                 };
                 let plain = restrict_to_scope(plain, self.file_path_field, workspace_scope)?;
                 searcher
-                    .search(&plain, &TopDocs::with_limit(limit).order_by_score())
+                    .search(
+                        &plain,
+                        &TopDocs::with_limit(primary_fetch_limit).order_by_score(),
+                    )
                     .map_err(|e| e.to_string())?
             }
         };
@@ -789,26 +1057,46 @@ impl SearcherHandle {
         let primary_name_frequencies = symbol_name_frequencies(&candidates);
         let is_general_query = query_tokens.words().len() > 1
             && !candidates.iter().any(|candidate| {
-                has_explicit_target(
-                    candidate,
-                    query_str,
-                    &query_tokens,
-                    &primary_name_frequencies,
-                )
+                if is_example_path(&candidate.file_path) {
+                    has_explicit_example_target(
+                        candidate,
+                        query_str,
+                        &query_tokens,
+                        &primary_name_frequencies,
+                    )
+                } else {
+                    has_explicit_target(
+                        candidate,
+                        query_str,
+                        &query_tokens,
+                        &primary_name_frequencies,
+                    )
+                }
             });
-        if is_general_query
+        let has_auxiliary = candidates
+            .iter()
+            .any(|candidate| is_auxiliary_path(&candidate.file_path));
+        let has_demoted_example = !query_requests_examples(&query_tokens)
             && candidates
                 .iter()
-                .any(|candidate| is_auxiliary_path(&candidate.file_path))
-        {
+                .any(|candidate| is_example_path(&candidate.file_path));
+        if is_general_query && (has_auxiliary || has_demoted_example) {
             // The primary pool remains intact. This second pool prevents repeated generated
-            // declarations and locale keys from exhausting recall before post-ranking runs.
-            let auxiliary = RegexQuery::from_pattern(AUXILIARY_PATH_PATTERN, self.file_path_field)
-                .map_err(|error| error.to_string())?;
-            let implementation_query = BooleanQuery::new(vec![
-                (Occur::Must, query.box_clone()),
-                (Occur::MustNot, Box::new(auxiliary)),
-            ]);
+            // declarations, locale keys, and `examples/` files from exhausting recall before
+            // post-ranking runs.
+            let mut clauses: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Must, query.box_clone())];
+            if has_auxiliary {
+                let auxiliary =
+                    RegexQuery::from_pattern(AUXILIARY_PATH_PATTERN, self.file_path_field)
+                        .map_err(|error| error.to_string())?;
+                clauses.push((Occur::MustNot, Box::new(auxiliary)));
+            }
+            if has_demoted_example {
+                let examples = RegexQuery::from_pattern(EXAMPLE_PATH_PATTERN, self.file_path_field)
+                    .map_err(|error| error.to_string())?;
+                clauses.push((Occur::MustNot, Box::new(examples)));
+            }
+            let implementation_query = BooleanQuery::new(clauses);
             for (score, address) in searcher
                 .search(
                     &implementation_query,
@@ -853,16 +1141,36 @@ impl SearcherHandle {
         }
         let recall_elapsed = recall_started.elapsed();
         let ranking_started = std::time::Instant::now();
+        let inline_splits: Vec<InlineTestSplit> = if let Some((filter, root)) = &inline_test_filter
+        {
+            candidates
+                .iter_mut()
+                .map(|candidate| strip_inline_test_items(candidate, filter, root))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let name_frequencies = symbol_name_frequencies(&candidates);
         let mut results = Vec::new();
 
-        for candidate in candidates {
+        for (candidate_index, candidate) in candidates.into_iter().enumerate() {
             let has_explicit_target =
                 has_explicit_target(&candidate, query_str, &query_tokens, &name_frequencies);
+            let is_example = is_example_path(&candidate.file_path);
+            let explicit_example = is_example
+                && has_explicit_example_target(
+                    &candidate,
+                    query_str,
+                    &query_tokens,
+                    &name_frequencies,
+                );
             let mut path_weight: f32 = if is_test_like_path(&candidate.file_path)
+                && !query_requests_tests(&query_tokens)
                 && !has_explicit_path_target(&candidate.file_path, &query_tokens)
             {
                 TEST_PATH_SCORE_WEIGHT
+            } else if is_example && !explicit_example {
+                EXAMPLE_PATH_SCORE_WEIGHT
             } else {
                 1.0
             };
@@ -909,6 +1217,57 @@ impl SearcherHandle {
                 .then(a.symbol.range.start_line.cmp(&b.symbol.range.start_line))
             });
 
+            // Matched-literal selection mirrors the symbol promotions: all-terms baseline,
+            // plus an exact-value hit (a term that IS the whole literal, e.g. "8000") and
+            // half-coverage for 3+ term queries (an error-message literal shouldn't be
+            // vetoed by one glue word). Match decisions use `text`; `line` is carried
+            // through for the detail view to render `[L<n>]`.
+            let qualified_literal_hit =
+                qualified_literal_exact_hit(&candidate.literals, &query_tokens);
+            let matched_literals: Vec<ExtractedLiteral> = candidate
+                .literals
+                .into_iter()
+                .filter(|lit| literal_matches_query(lit, &query_tokens))
+                .collect();
+
+            if let Some((filter, root)) = &inline_test_filter {
+                let split = &inline_splits[candidate_index];
+                if split.had_excluded && scored_symbols.is_empty() && matched_literals.is_empty() {
+                    if let Some(prod_covered) = production_query_token_coverage(
+                        filter,
+                        root,
+                        &candidate.file_path,
+                        &query_tokens,
+                    ) {
+                        if prod_covered == 0 {
+                            continue;
+                        }
+                        let excluded_had_hit = split.excluded_symbols.iter().any(|sym| {
+                            let frequency = name_frequencies
+                                .get(&sym.name.to_lowercase())
+                                .copied()
+                                .unwrap_or(0);
+                            score_symbol_match(sym, &query_tokens, &candidate.file_path, frequency)
+                                .is_some()
+                        }) || split
+                            .excluded_literals
+                            .iter()
+                            .any(|lit| literal_matches_query(lit, &query_tokens));
+                        let min_prod_tokens = if query_tokens.tokens().len() == 2 {
+                            2
+                        } else {
+                            partial_match_threshold(query_tokens.tokens().len())
+                        };
+                        if excluded_had_hit
+                            && prod_covered < min_prod_tokens
+                            && !has_explicit_path_target(&candidate.file_path, &query_tokens)
+                        {
+                            path_weight = path_weight.min(TEST_PATH_SCORE_WEIGHT);
+                        }
+                    }
+                }
+            }
+
             // Post-rank adjustment (see the constants above): an exact discriminative
             // symbol-name hit boosts the file, a bounded symbol-evidence multiplier blends in
             // owner/path/coverage signals, and a test/bench-looking path demotes it. Primary
@@ -934,17 +1293,6 @@ impl SearcherHandle {
             let exact_name_hit = scored_symbols
                 .iter()
                 .any(|scored| scored.exact_boost_eligible);
-            // Qualified-name literal co-exposure: a file whose string literal IS a qualified
-            // query word (`encoding::base64::decode`) but has no symbol-exact hit gets a bounded
-            // lift so the legacy dispatch/lookup table surfaces beside the exec path. Applied ONLY
-            // when there is no symbol-exact hit so it never stacks onto `EXACT_NAME_SCORE_BOOST`
-            // (which would push a literal-only file above a real symbol match) — co-exposure, not
-            // re-rank.
-            // The field is computed unconditionally (drives the #2 literal label + #4 cross-path
-            // note). The score lift below is held off via ENABLE_QUALIFIED_LITERAL_BOOST; keeping
-            // this computation here means neutralizing the lift never strips the literal exposure.
-            let qualified_literal_hit =
-                qualified_literal_exact_hit(&candidate.literals, &query_tokens);
             let mut adjusted_score = candidate.raw_score;
             if exact_name_hit {
                 adjusted_score *= EXACT_NAME_SCORE_BOOST;
@@ -963,8 +1311,11 @@ impl SearcherHandle {
             adjusted_score *= path_weight;
             adjusted_score += language_prior_adjustment(&candidate.file_path, &normalized_context);
             // Apply the filename preference after the language prior, so equally
-            // named files retain the caller's language/extension preference.
-            if has_explicit_path_target(&candidate.file_path, &query_tokens) {
+            // named files retain the caller's language/extension preference. Demoted examples do
+            // not receive a bare-stem path boost on conceptual queries.
+            if has_explicit_path_target(&candidate.file_path, &query_tokens)
+                && (!is_example || explicit_example)
+            {
                 adjusted_score *= EXACT_PATH_SCORE_BOOST;
             }
             let mut matched_symbols: Vec<ExtractedSymbol> = scored_symbols
@@ -979,32 +1330,6 @@ impl SearcherHandle {
             if symbol_fallback {
                 matched_symbols = all_symbols;
             }
-
-            // Matched-literal selection mirrors the symbol promotions: all-terms baseline,
-            // plus an exact-value hit (a term that IS the whole literal, e.g. "8000") and
-            // half-coverage for 3+ term queries (an error-message literal shouldn't be
-            // vetoed by one glue word). Match decisions use `text`; `line` is carried
-            // through for the detail view to render `[L<n>]`.
-            let matched_literals: Vec<ExtractedLiteral> = candidate
-                .literals
-                .into_iter()
-                .filter(|lit| {
-                    if query_tokens.is_empty() {
-                        return false;
-                    }
-                    let lit_lower = lit.text.to_lowercase();
-                    let term_match_count = query_tokens
-                        .tokens()
-                        .iter()
-                        .filter(|term| lit_lower.contains((*term).as_str()))
-                        .count();
-                    term_match_count == query_tokens.tokens().len()
-                        || query_tokens.contains_word(&lit_lower)
-                        || (query_tokens.tokens().len() >= 3
-                            && term_match_count
-                                >= partial_match_threshold(query_tokens.tokens().len()))
-                })
-                .collect();
 
             results.push(SearchResult {
                 file_path: candidate.file_path,
@@ -1044,5 +1369,138 @@ impl SearcherHandle {
         }
 
         Ok(results)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::index::engine::SearchEngine;
+    use crate::index::TantivySearchEngine;
+    use std::fs;
+
+    #[test]
+    fn examples_are_demoted_behind_production_unless_explicitly_requested() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = [
+            (
+                "examples/3d/solari.rs",
+                concat!(
+                    "/// Solari raytracing blas light demo.\n",
+                    "pub fn setup_solari_demo_scene() {\n",
+                    "    let _ = \"solari raytracing blas light\";\n",
+                    "}\n",
+                    "pub fn solari_raytracing_light() {}\n",
+                ),
+            ),
+            (
+                "crates/bevy_solari/src/scene/blas.rs",
+                concat!(
+                    "/// Build bottom-level acceleration structures for Solari raytracing lights.\n",
+                    "pub fn build_solari_blas_light() {}\n",
+                ),
+            ),
+            (
+                "examples/helpers/theme.rs",
+                concat!(
+                    "/// Color picker theme helper example.\n",
+                    "pub fn theme_color_picker_demo() {}\n",
+                ),
+            ),
+            (
+                "crates/bevy_feathers/src/dark_theme.rs",
+                concat!(
+                    "/// Dark theme tokens for the feathers color picker.\n",
+                    "pub fn create_dark_theme() {}\n",
+                ),
+            ),
+        ];
+        let mut abs_paths = Vec::new();
+        for (rel, body) in files {
+            let full = dir.path().join(rel);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(&full, body).unwrap();
+            abs_paths.push(full.to_string_lossy().into_owned());
+        }
+        let mut engine =
+            TantivySearchEngine::new(dir.path().join("index").to_str().unwrap()).unwrap();
+        let refs: Vec<&str> = abs_paths.iter().map(String::as_str).collect();
+        engine.index_files(&refs).unwrap();
+
+        // Conceptual queries rank production crates ahead of `examples/` even when an example's
+        // filename stem (`solari`, `theme`) appears in the query.
+        let solari = engine.search("solari raytracing blas light", 10).unwrap();
+        assert!(
+            solari[0]
+                .file_path
+                .ends_with("crates/bevy_solari/src/scene/blas.rs"),
+            "expected production blas.rs first, got: {:#?}",
+            solari
+                .iter()
+                .map(|r| (&r.file_path, r.score))
+                .collect::<Vec<_>>()
+        );
+
+        let theme = engine.search("color picker theme", 10).unwrap();
+        assert!(
+            theme[0]
+                .file_path
+                .ends_with("crates/bevy_feathers/src/dark_theme.rs"),
+            "expected production dark_theme.rs first, got: {:#?}",
+            theme
+                .iter()
+                .map(|r| (&r.file_path, r.score))
+                .collect::<Vec<_>>()
+        );
+
+        // Explicit example queries, slashed paths, and exact example symbols bypass demotion.
+        let explicit_word = engine.search("solari example", 10).unwrap();
+        assert!(
+            explicit_word[0]
+                .file_path
+                .ends_with("examples/3d/solari.rs"),
+            "expected example first for 'solari example', got: {:#?}",
+            explicit_word
+                .iter()
+                .map(|r| (&r.file_path, r.score))
+                .collect::<Vec<_>>()
+        );
+
+        let explicit_path = engine.search("examples/3d/solari.rs", 10).unwrap();
+        assert!(
+            explicit_path[0]
+                .file_path
+                .ends_with("examples/3d/solari.rs"),
+            "expected example first for explicit path, got: {:#?}",
+            explicit_path
+                .iter()
+                .map(|r| (&r.file_path, r.score))
+                .collect::<Vec<_>>()
+        );
+
+        let explicit_symbol = engine.search("setup_solari_demo_scene", 10).unwrap();
+        assert!(
+            explicit_symbol[0]
+                .file_path
+                .ends_with("examples/3d/solari.rs"),
+            "expected example first for exact symbol, got: {:#?}",
+            explicit_symbol
+                .iter()
+                .map(|r| (&r.file_path, r.score))
+                .collect::<Vec<_>>()
+        );
+
+        let quoted_literal = engine
+            .search("\"solari raytracing blas light\"", 10)
+            .unwrap();
+        assert!(
+            quoted_literal[0]
+                .file_path
+                .ends_with("examples/3d/solari.rs"),
+            "expected example first for quoted literal, got: {:#?}",
+            quoted_literal
+                .iter()
+                .map(|r| (&r.file_path, r.score))
+                .collect::<Vec<_>>()
+        );
     }
 }
