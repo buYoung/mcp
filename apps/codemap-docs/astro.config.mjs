@@ -102,14 +102,14 @@ export default defineConfig({
                             collapsed: true,
                             items: [
                                 {
-                                    slug: "benchmarks/v0-14-2",
-                                    label: "v0.14.2 Summary",
-                                    translations: { ko: "v0.14.2 요약" },
+                                    slug: "benchmarks/v1-0-0",
+                                    label: "v1.0.0 Summary",
+                                    translations: { ko: "v1.0.0 요약" },
                                 },
                                 {
-                                    slug: "benchmarks/v0-14-2/details",
-                                    label: "v0.14.2 Details",
-                                    translations: { ko: "v0.14.2 상세 결과" },
+                                    slug: "benchmarks/v1-0-0/details",
+                                    label: "v1.0.0 Details",
+                                    translations: { ko: "v1.0.0 상세 결과" },
                                 },
                             ],
                         },

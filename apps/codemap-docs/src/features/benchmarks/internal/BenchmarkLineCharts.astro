@@ -13,7 +13,7 @@ interface Props {
     includePopover?: boolean;
 }
 
-const { locale, version = "v1-1-0", repo = "grafana", includePopover = true } = Astro.props;
+const { locale, version = "v1-2-0", repo = "grafana", includePopover = true } = Astro.props;
 const model = getBenchmarkChartModel(locale, version, repo);
 ---
 

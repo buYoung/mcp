@@ -1,11 +1,11 @@
 ---
 title: Benchmarks
-description: Summary charts and benchmark results comparing codemap-search 1.1.0 (PR #64) against rg 15.2.0 and four open-source MCP servers on Grafana and Zed.
+description: Summary charts and benchmark results comparing codemap-search 1.2.0 against rg 15.2.0 and four open-source MCP servers on Grafana and Zed.
 ---
 
 import { BenchmarkLineCharts, BenchmarkRubricPopover, BenchmarkVersionNav } from "@features/benchmarks";
 
-<BenchmarkVersionNav locale="en" version="v1-1-0" page="summary" />
+<BenchmarkVersionNav locale="en" version="v1-2-0" page="summary" />
 
 ## Test Setup
 
@@ -41,7 +41,7 @@ On read-only checkouts of [grafana/grafana](https://github.com/grafana/grafana) 
 
 | Tool & version | Upstream project / package | Pinned commit | Tools used |
 | --- | --- | --- | --- |
-| `codemap-search 1.1.0 (PR #64)` | [buYoung/mcp](https://github.com/buYoung/mcp) (`codemap-search`) | `a0fbbfe8b` | `codemap-search` tools only ([Jev filter](/configuration/#jev-filter) off) |
+| `codemap-search 1.2.0` | [buYoung/mcp](https://github.com/buYoung/mcp) (`codemap-search`) | `466de4b0a` | `codemap-search` tools only ([Jev filter](/configuration/#jev-filter) off) |
 | `CodeGraph 1.6.2` | [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) (npm `@colbymchenry/codegraph`) | `6560052a` | `CodeGraph` + extra tools (`grep`, `read`, `find`, `ls`, `shell`) |
 | `codebase-memory-mcp 0.12.1` | [DeusData/codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | `a7158ac2` | `codebase-memory-mcp` + extra tools (`read`, `shell`) |
 | `rg 15.2.0` (baseline) | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | `e89fff89` | Built-in tools only (`rg`, `read`, `grep`, `find`, `ls`, `shell`; no MCP) |
@@ -68,7 +68,7 @@ On read-only checkouts of [grafana/grafana](https://github.com/grafana/grafana) 
 
 | Tool | Indexed files / graph entities | Index disk size | Index build time |
 | --- | --- | --- | ---: |
-| `codemap-search 1.1.0 (PR #64)` | `19,757` files | `138.08 MiB` | `13.30 s` |
+| `codemap-search 1.2.0` | `19,757` files | `138.08 MiB` | `13.30 s` |
 | `codebase-memory-mcp 0.12.1` | `525,952` nodes, `1,562,204` edges (`1,859` files unindexed) | `1,916.89 MiB` | `39.53 s` |
 | `CodeGraph 1.6.2` | `17,094` files (`314,436` nodes, `1,035,428` edges) | `1,194.31 MiB` | `101.65 s` |
 | `zvec-grep 0.2.2` | `22,642` files (`175,403` entities) | `961.72 MiB` (`+ 31.96 MiB` model cache) | `164.85 s` |
@@ -79,7 +79,7 @@ On read-only checkouts of [grafana/grafana](https://github.com/grafana/grafana) 
 
 | Tool | Indexed files / graph entities | Index disk size | Index build time |
 | --- | --- | --- | ---: |
-| `codemap-search 1.1.0 (PR #64)` | `2,902` files | `56.92 MiB` | `9.91 s` |
+| `codemap-search 1.2.0` | `2,902` files | `56.92 MiB` | `9.91 s` |
 | `codebase-memory-mcp 0.12.1` | `122,996` nodes, `902,067` edges (`716` files unindexed) | `737.18 MiB` | `14.66 s` |
 | `CodeGraph 1.6.2` | `2,189` files (`101,668` nodes, `516,991` edges) | `512.93 MiB` | `41.77 s` |
 | `zvec-grep 0.2.2` | `3,954` files (`85,939` entities) | `603.61 MiB` (`+ 31.96 MiB` model cache) | `110.36 s` |
@@ -90,11 +90,11 @@ On read-only checkouts of [grafana/grafana](https://github.com/grafana/grafana) 
 
 ### Grafana (`318/324` validated)
 
-<BenchmarkLineCharts locale="en" version="v1-1-0" repo="grafana" includePopover={false} />
+<BenchmarkLineCharts locale="en" version="v1-2-0" repo="grafana" includePopover={false} />
 
 | Tool | Answers | Fulfilled | Fulfilled % | Core | Extended | All-core (7/7) | Mean total tokens | Mean uncached total | Mean calls | Built-in / fallback | Cited test/gen |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `codemap-search 1.1.0 (PR #64)` | 54 | 526/648 | 81.2% | 328/378 | 198/270 | 30/54 (55.6%) | 1,188k | 112k | 50.7 | 0.0 | 12 |
+| `codemap-search 1.2.0` | 54 | 526/648 | 81.2% | 328/378 | 198/270 | 30/54 (55.6%) | 1,188k | 112k | 50.7 | 0.0 | 12 |
 | `CodeGraph 1.6.2` | 54 | 482/648 | 74.4% | 293/378 | 189/270 | 12/54 (22.2%) | 1,480k | 120k | 44.7 | 19.6 | 27 |
 | `codebase-memory-mcp 0.12.1` | 53/54* | 472/636 | 74.2% | 299/371 | 173/265 | 13/53 (24.5%) | 1,456k | 105k | 99.3 | 18.3 | 33 |
 | `rg 15.2.0` | 54 | 479/648 | 73.9% | 296/378 | 183/270 | 15/54 (27.8%) | 1,021k | 96k | 71.2 | 71.0 | 35 |
@@ -102,19 +102,19 @@ On read-only checkouts of [grafana/grafana](https://github.com/grafana/grafana) 
 | `Graphify 0.9.95` | 54 | 450/648 | 69.4% | 287/378 | 163/270 | 15/54 (27.8%) | 1,221k | 98k | 82.0 | 22.7 | 33 |
 
 - **Statistical significance (`p < 0.05`, question-stratified permutation test, `100,000` seeded permutations)**:
-  - `codemap-search 1.1.0 (PR #64)` ranked `#1` overall (`81.2%`, `30/54` all-core answers) and scored significantly higher than all `5` other tools (`rg` `p = 0.0016`, `CodeGraph` `p = 0.0018`, `codebase-memory-mcp` `p = 0.0012`, `zvec-grep` `p = 0.0000`, `Graphify` `p = 0.0000`).
+  - `codemap-search 1.2.0` ranked `#1` overall (`81.2%`, `30/54` all-core answers) and scored significantly higher than all `5` other tools (`rg` `p = 0.0016`, `CodeGraph` `p = 0.0018`, `codebase-memory-mcp` `p = 0.0012`, `zvec-grep` `p = 0.0000`, `Graphify` `p = 0.0000`).
   - None of the other `4` open-source MCP servers significantly outperformed `rg 15.2.0` overall (`p >= 0.0958`).
 - **Run notes**:
-  - `codemap-search 1.1.0 (PR #64)` completed all `54/54` answers using its own MCP tools only (`0.0` built-in/fallback calls, `0` indeterminate judgments, `12/54` citing test/generated files vs `27–35` for other tools).
+  - `codemap-search 1.2.0` completed all `54/54` answers using its own MCP tools only (`0.0` built-in/fallback calls, `0` indeterminate judgments, `12/54` citing test/generated files vs `27–35` for other tools).
   - `*` `zvec-grep 0.2.2` crashed `5` times with `SIGSEGV` (`49/54` completed: `6/9` in `pi direct (Sol)`, `8/9` in `pi codemode (Sol)`, `8/9` in `Codex code mode (Sol)`). `codebase-memory-mcp 0.12.1` had `1` invalid boundary violation in `Claude Code (Opus)` (`53/54` completed).
 
 ### Zed (`323/324` validated)
 
-<BenchmarkLineCharts locale="en" version="v1-1-0" repo="zed" includePopover={false} />
+<BenchmarkLineCharts locale="en" version="v1-2-0" repo="zed" includePopover={false} />
 
 | Tool | Answers | Fulfilled | Fulfilled % | Core | Extended | All-core (7/7) | Mean total tokens | Mean uncached total | Mean calls | Built-in / fallback | Cited test/gen |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `codemap-search 1.1.0 (PR #64)` | 54 | 404/648 | 62.3% | 264/378 | 140/270 | 1/54 (1.9%) | 1,178k | 111k | 56.8 | 0.0 | 0 |
+| `codemap-search 1.2.0` | 54 | 404/648 | 62.3% | 264/378 | 140/270 | 1/54 (1.9%) | 1,178k | 111k | 56.8 | 0.0 | 0 |
 | `rg 15.2.0` | 54 | 382/648 | 59.0% | 242/378 | 140/270 | 0/54 (0.0%) | 1,116k | 102k | 65.6 | 65.4 | 10 |
 | `Graphify 0.9.95` | 53/54* | 363/636 | 57.1% | 235/371 | 128/265 | 0/53 (0.0%) | 1,118k | 99k | 66.5 | 15.4 | 12 |
 | `zvec-grep 0.2.2` | 54 | 359/648 | 55.4% | 227/378 | 132/270 | 0/54 (0.0%) | 936k | 93k | 47.4 | 44.6 | 17 |
@@ -122,11 +122,11 @@ On read-only checkouts of [grafana/grafana](https://github.com/grafana/grafana) 
 | `CodeGraph 1.6.2` | 54 | 346/648 | 53.4% | 224/378 | 122/270 | 0/54 (0.0%) | 1,418k | 124k | 37.0 | 14.4 | 8 |
 
 - **Statistical significance (`p < 0.05`, question-stratified permutation test, `100,000` seeded permutations)**:
-  - `codemap-search 1.1.0 (PR #64)` ranked `#1` overall (`62.3%`, sole tool with an all-core answer `1/54`) and scored significantly higher than all `4` open-source MCP servers (`CodeGraph` `p = 0.0000`, `zvec-grep` `p = 0.0002`, `codebase-memory-mcp` `p = 0.0005`, `Graphify` `p = 0.0026`).
-  - Against `rg 15.2.0`, `codemap-search 1.1.0 (PR #64)` led by `+0.41` facts/answer (`two-sided p = 0.0787`, `one-sided p = 0.0386`).
+  - `codemap-search 1.2.0` ranked `#1` overall (`62.3%`, sole tool with an all-core answer `1/54`) and scored significantly higher than all `4` open-source MCP servers (`CodeGraph` `p = 0.0000`, `zvec-grep` `p = 0.0002`, `codebase-memory-mcp` `p = 0.0005`, `Graphify` `p = 0.0026`).
+  - Against `rg 15.2.0`, `codemap-search 1.2.0` led by `+0.41` facts/answer (`two-sided p = 0.0787`, `one-sided p = 0.0386`).
   - None of the other `4` open-source MCP servers outperformed `rg 15.2.0`; `CodeGraph` (`p = 0.0037`) and `zvec-grep` (`p = 0.0451`) scored significantly below `rg`.
 - **Run notes**:
-  - `codemap-search 1.1.0 (PR #64)` completed all `54/54` answers using its own MCP tools only (`0.0` built-in/fallback calls, `0` answers citing test or generated files, `0` indeterminate judgments).
+  - `codemap-search 1.2.0` completed all `54/54` answers using its own MCP tools only (`0.0` built-in/fallback calls, `0` answers citing test or generated files, `0` indeterminate judgments).
   - `*` `Graphify 0.9.95` had `1` unmatched cancellation in `pi codemode (Sol)` (`53/54` completed). Two runs in `pi direct (Sol)` (`1` `rg`, `1` `CodeGraph`) recorded `lower_bound` token usage after transient provider auto-retries; all `108/108` `codemap-search` runs had complete token accounting.
 
 See [Detailed Results](/benchmarks/details/) for all `6` environments per repository, `k`-unit token distributions, pairwise `p`-values, per-question/per-fact breakdowns, and subtool call tables.

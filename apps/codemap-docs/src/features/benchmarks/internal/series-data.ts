@@ -10,7 +10,7 @@ function computeXCoords(count: number, padLeft: number, plotW: number, inset: nu
     return Array.from({ length: count }, (_, idx) => padLeft + inset + (span * idx) / (count - 1));
 }
 
-function getV0142Series(isKo: boolean): BenchmarkSeries[] {
+function getV100Series(isKo: boolean): BenchmarkSeries[] {
     return [
         {
             id: "codemap-search",
@@ -99,7 +99,7 @@ function getV0142Series(isKo: boolean): BenchmarkSeries[] {
     ];
 }
 
-const V110_GRAFANA_EN: BenchmarkSeries[] = [
+const V120_GRAFANA_EN: BenchmarkSeries[] = [
     {
         id: "codemap-search",
         label: "codemap-search",
@@ -258,7 +258,7 @@ const V110_GRAFANA_EN: BenchmarkSeries[] = [
     },
 ];
 
-const V110_GRAFANA_KO: BenchmarkSeries[] = [
+const V120_GRAFANA_KO: BenchmarkSeries[] = [
     {
         id: "codemap-search",
         label: "codemap-search",
@@ -417,7 +417,7 @@ const V110_GRAFANA_KO: BenchmarkSeries[] = [
     },
 ];
 
-const V110_ZED_EN: BenchmarkSeries[] = [
+const V120_ZED_EN: BenchmarkSeries[] = [
     {
         id: "codemap-search",
         label: "codemap-search",
@@ -576,7 +576,7 @@ const V110_ZED_EN: BenchmarkSeries[] = [
     },
 ];
 
-const V110_ZED_KO: BenchmarkSeries[] = [
+const V120_ZED_KO: BenchmarkSeries[] = [
     {
         id: "codemap-search",
         label: "codemap-search",
@@ -737,7 +737,7 @@ const V110_ZED_KO: BenchmarkSeries[] = [
 
 export function getBenchmarkChartModel(
     locale: "en" | "ko",
-    version: BenchmarkVersion = "v1-1-0",
+    version: BenchmarkVersion = "v1-2-0",
     repo: BenchmarkRepo = "grafana",
 ): {
     envs: string[];
@@ -765,7 +765,7 @@ export function getBenchmarkChartModel(
     const titleTok = isKo ? "답변당 평균 총 토큰 (k)" : "Mean total tokens / answer (k)";
     const toggleGroupLabel = isKo ? "비교 도구 표시 전환" : "Toggle tool series";
 
-    if (version === "v0-14-2") {
+    if (version === "v1-0-0") {
         const svgW = 460;
         const svgH = 260;
         const padLeft = 52;
@@ -777,7 +777,7 @@ export function getBenchmarkChartModel(
         const envs = ["pi direct", "pi codemode", "Codex code mode"];
         const envLines = envs.map((e) => [e]);
         const xCoords = computeXCoords(envs.length, padLeft, plotW, 18);
-        const series = getV0142Series(isKo);
+        const series = getV100Series(isKo);
         return {
             envs,
             envLines,
@@ -835,7 +835,7 @@ export function getBenchmarkChartModel(
         ["Claude Code", "(Opus)"],
     ];
     const xCoords = computeXCoords(envs.length, padLeft, plotW, 24);
-    const series = repo === "zed" ? (isKo ? V110_ZED_KO : V110_ZED_EN) : isKo ? V110_GRAFANA_KO : V110_GRAFANA_EN;
+    const series = repo === "zed" ? (isKo ? V120_ZED_KO : V120_ZED_EN) : isKo ? V120_GRAFANA_KO : V120_GRAFANA_EN;
     const accMin = repo === "zed" ? 40 : 35;
     const accMax = repo === "zed" ? 70 : 95;
     const accTicks = repo === "zed" ? [40, 45, 50, 55, 60, 65, 70] : [35, 50, 65, 80, 95];

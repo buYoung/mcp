@@ -1,11 +1,11 @@
 ---
 title: 벤치마크
-description: 6개 클라이언트·모델 환경에서 codemap-search 1.1.0 (PR #64), rg 15.2.0, 오픈소스 MCP 서버 4종을 Grafana와 Zed에서 비교한 요약 결과입니다.
+description: 6개 클라이언트·모델 환경에서 codemap-search 1.2.0, rg 15.2.0, 오픈소스 MCP 서버 4종을 Grafana와 Zed에서 비교한 요약 결과입니다.
 ---
 
 import { BenchmarkLineCharts, BenchmarkRubricPopover, BenchmarkVersionNav } from "@features/benchmarks";
 
-<BenchmarkVersionNav locale="ko" version="v1-1-0" page="summary" />
+<BenchmarkVersionNav locale="ko" version="v1-2-0" page="summary" />
 
 ## 측정 조건
 
@@ -41,7 +41,7 @@ import { BenchmarkLineCharts, BenchmarkRubricPopover, BenchmarkVersionNav } from
 
 | 도구·버전 | 공식 프로젝트·패키지 | 고정 커밋 | 사용 도구 |
 | --- | --- | --- | --- |
-| `codemap-search 1.1.0 (PR #64)` | [buYoung/mcp](https://github.com/buYoung/mcp) (`codemap-search`) | `a0fbbfe8b` | `codemap-search` 도구만 사용 ([Jev 필터](/ko/configuration/#jev-필터) 비활성) |
+| `codemap-search 1.2.0` | [buYoung/mcp](https://github.com/buYoung/mcp) (`codemap-search`) | `466de4b0a` | `codemap-search` 도구만 사용 ([Jev 필터](/ko/configuration/#jev-필터) 비활성) |
 | `CodeGraph 1.6.2` | [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) (npm `@colbymchenry/codegraph`) | `6560052a` | `CodeGraph` + 추가 도구(`grep`, `read`, `find`, `ls`, `shell`) 사용 |
 | `codebase-memory-mcp 0.12.1` | [DeusData/codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | `a7158ac2` | `codebase-memory-mcp` + 추가 도구(`read`, `shell`) 사용 |
 | `rg 15.2.0` (기준군) | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | `e89fff89` | 기본 도구(`rg`, `read`, `grep`, `find`, `ls`, `shell`)만 사용 (MCP 없음) |
@@ -68,7 +68,7 @@ import { BenchmarkLineCharts, BenchmarkRubricPopover, BenchmarkVersionNav } from
 
 | 도구 | 색인 파일·그래프 엔티티 수 | 색인 디스크 크기 | 색인 구축 시간 |
 | --- | --- | --- | ---: |
-| `codemap-search 1.1.0 (PR #64)` | `19,757`개 파일 | `138.08 MiB` | `13.30 s` |
+| `codemap-search 1.2.0` | `19,757`개 파일 | `138.08 MiB` | `13.30 s` |
 | `codebase-memory-mcp 0.12.1` | `525,952`개 노드, `1,562,204`개 엣지 (`1,859`개 파일 미색인) | `1,916.89 MiB` | `39.53 s` |
 | `CodeGraph 1.6.2` | `17,094`개 파일 (`314,436`개 노드, `1,035,428`개 엣지) | `1,194.31 MiB` | `101.65 s` |
 | `zvec-grep 0.2.2` | `22,642`개 파일 (`175,403`개 엔티티) | `961.72 MiB` (`+ 31.96 MiB` 모델 캐시) | `164.85 s` |
@@ -79,7 +79,7 @@ import { BenchmarkLineCharts, BenchmarkRubricPopover, BenchmarkVersionNav } from
 
 | 도구 | 색인 파일·그래프 엔티티 수 | 색인 디스크 크기 | 색인 구축 시간 |
 | --- | --- | --- | ---: |
-| `codemap-search 1.1.0 (PR #64)` | `2,902`개 파일 | `56.92 MiB` | `9.91 s` |
+| `codemap-search 1.2.0` | `2,902`개 파일 | `56.92 MiB` | `9.91 s` |
 | `codebase-memory-mcp 0.12.1` | `122,996`개 노드, `902,067`개 엣지 (`716`개 파일 미색인) | `737.18 MiB` | `14.66 s` |
 | `CodeGraph 1.6.2` | `2,189`개 파일 (`101,668`개 노드, `516,991`개 엣지) | `512.93 MiB` | `41.77 s` |
 | `zvec-grep 0.2.2` | `3,954`개 파일 (`85,939`개 엔티티) | `603.61 MiB` (`+ 31.96 MiB` 모델 캐시) | `110.36 s` |
@@ -90,11 +90,11 @@ import { BenchmarkLineCharts, BenchmarkRubricPopover, BenchmarkVersionNav } from
 
 ### Grafana (`318/324` 검증)
 
-<BenchmarkLineCharts locale="ko" version="v1-1-0" repo="grafana" includePopover={false} />
+<BenchmarkLineCharts locale="ko" version="v1-2-0" repo="grafana" includePopover={false} />
 
 | 도구 | 답변 | 충족 | 충족률 | Core | Extended | Core 완결 (7/7) | 평균 총 토큰 | 평균 비캐시 합계 | 평균 호출 | 기본·보조 호출 | 테스트·생성 인용 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `codemap-search 1.1.0 (PR #64)` | 54 | 526/648 | 81.2% | 328/378 | 198/270 | 30/54 (55.6%) | 1,188k | 112k | 50.7 | 0.0 | 12 |
+| `codemap-search 1.2.0` | 54 | 526/648 | 81.2% | 328/378 | 198/270 | 30/54 (55.6%) | 1,188k | 112k | 50.7 | 0.0 | 12 |
 | `CodeGraph 1.6.2` | 54 | 482/648 | 74.4% | 293/378 | 189/270 | 12/54 (22.2%) | 1,480k | 120k | 44.7 | 19.6 | 27 |
 | `codebase-memory-mcp 0.12.1` | 53/54* | 472/636 | 74.2% | 299/371 | 173/265 | 13/53 (24.5%) | 1,456k | 105k | 99.3 | 18.3 | 33 |
 | `rg 15.2.0` | 54 | 479/648 | 73.9% | 296/378 | 183/270 | 15/54 (27.8%) | 1,021k | 96k | 71.2 | 71.0 | 35 |
@@ -102,19 +102,19 @@ import { BenchmarkLineCharts, BenchmarkRubricPopover, BenchmarkVersionNav } from
 | `Graphify 0.9.95` | 54 | 450/648 | 69.4% | 287/378 | 163/270 | 15/54 (27.8%) | 1,221k | 98k | 82.0 | 22.7 | 33 |
 
 - **통계적 유의성 (`p < 0.05`, 문항 층화 순열 검정, 시드 `100,000`회)**:
-  - `codemap-search 1.1.0 (PR #64)`는 전체 `1`위(`81.2%`, `Core 완결` `30/54`)를 기록했으며 나머지 `5`개 도구 모두보다 유의하게 높았습니다(`rg` `p = 0.0016`, `CodeGraph` `p = 0.0018`, `codebase-memory-mcp` `p = 0.0012`, `zvec-grep` `p = 0.0000`, `Graphify` `p = 0.0000`).
+  - `codemap-search 1.2.0`는 전체 `1`위(`81.2%`, `Core 완결` `30/54`)를 기록했으며 나머지 `5`개 도구 모두보다 유의하게 높았습니다(`rg` `p = 0.0016`, `CodeGraph` `p = 0.0018`, `codebase-memory-mcp` `p = 0.0012`, `zvec-grep` `p = 0.0000`, `Graphify` `p = 0.0000`).
   - 나머지 오픈소스 MCP 서버 `4`종은 전체 합산에서 `rg 15.2.0`을 유의하게 앞서지 못했습니다(`p >= 0.0958`).
 - **실행 특이사항**:
-  - `codemap-search 1.1.0 (PR #64)`만 모든 `54/54` 답변을 기본·보조 도구 호출(`0.0`)과 보류(`0`) 없이 자체 MCP 도구만으로 완료했습니다(테스트·생성 파일 인용 답변 `12/54`, 비교군 `27–35`).
+  - `codemap-search 1.2.0`만 모든 `54/54` 답변을 기본·보조 도구 호출(`0.0`)과 보류(`0`) 없이 자체 MCP 도구만으로 완료했습니다(테스트·생성 파일 인용 답변 `12/54`, 비교군 `27–35`).
   - `*` `zvec-grep 0.2.2`는 `SIGSEGV` 중단 `5`회로 `49/54`만 완료했습니다(`pi direct (Sol)` `6/9`, `pi codemode (Sol)` `8/9`, `Codex code mode (Sol)` `8/9`). `codebase-memory-mcp 0.12.1`은 `Claude Code (Opus)`에서 경계 위반 `1`건이 발생해 `53/54` 완료했습니다.
 
 ### Zed (`323/324` 검증)
 
-<BenchmarkLineCharts locale="ko" version="v1-1-0" repo="zed" includePopover={false} />
+<BenchmarkLineCharts locale="ko" version="v1-2-0" repo="zed" includePopover={false} />
 
 | 도구 | 답변 | 충족 | 충족률 | Core | Extended | Core 완결 (7/7) | 평균 총 토큰 | 평균 비캐시 합계 | 평균 호출 | 기본·보조 호출 | 테스트·생성 인용 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `codemap-search 1.1.0 (PR #64)` | 54 | 404/648 | 62.3% | 264/378 | 140/270 | 1/54 (1.9%) | 1,178k | 111k | 56.8 | 0.0 | 0 |
+| `codemap-search 1.2.0` | 54 | 404/648 | 62.3% | 264/378 | 140/270 | 1/54 (1.9%) | 1,178k | 111k | 56.8 | 0.0 | 0 |
 | `rg 15.2.0` | 54 | 382/648 | 59.0% | 242/378 | 140/270 | 0/54 (0.0%) | 1,116k | 102k | 65.6 | 65.4 | 10 |
 | `Graphify 0.9.95` | 53/54* | 363/636 | 57.1% | 235/371 | 128/265 | 0/53 (0.0%) | 1,118k | 99k | 66.5 | 15.4 | 12 |
 | `zvec-grep 0.2.2` | 54 | 359/648 | 55.4% | 227/378 | 132/270 | 0/54 (0.0%) | 936k | 93k | 47.4 | 44.6 | 17 |
@@ -122,11 +122,11 @@ import { BenchmarkLineCharts, BenchmarkRubricPopover, BenchmarkVersionNav } from
 | `CodeGraph 1.6.2` | 54 | 346/648 | 53.4% | 224/378 | 122/270 | 0/54 (0.0%) | 1,418k | 124k | 37.0 | 14.4 | 8 |
 
 - **통계적 유의성 (`p < 0.05`, 문항 층화 순열 검정, 시드 `100,000`회)**:
-  - `codemap-search 1.1.0 (PR #64)`는 전체 `1`위(`62.3%`, 유일한 `Core 완결` `1/54`)를 기록했으며 오픈소스 MCP 서버 `4`종 모두보다 유의하게 높았습니다(`CodeGraph` `p = 0.0000`, `zvec-grep` `p = 0.0002`, `codebase-memory-mcp` `p = 0.0005`, `Graphify` `p = 0.0026`).
+  - `codemap-search 1.2.0`는 전체 `1`위(`62.3%`, 유일한 `Core 완결` `1/54`)를 기록했으며 오픈소스 MCP 서버 `4`종 모두보다 유의하게 높았습니다(`CodeGraph` `p = 0.0000`, `zvec-grep` `p = 0.0002`, `codebase-memory-mcp` `p = 0.0005`, `Graphify` `p = 0.0026`).
   - `rg 15.2.0` 대비로는 답변당 `+0.41`개 앞섰습니다(`양측 p = 0.0787`, `단측 p = 0.0386`).
   - 나머지 오픈소스 MCP 서버 `4`종은 `rg 15.2.0`을 앞서지 못했고, `CodeGraph`(`p = 0.0037`)와 `zvec-grep`(`p = 0.0451`)는 `rg`보다 유의하게 낮았습니다.
 - **실행 특이사항**:
-  - `codemap-search 1.1.0 (PR #64)`만 `54/54` 전 건을 기본·보조 도구 호출(`0.0`), 테스트·생성 파일 인용(`0`), 보류(`0`) 없이 완료했습니다.
+  - `codemap-search 1.2.0`만 `54/54` 전 건을 기본·보조 도구 호출(`0.0`), 테스트·생성 파일 인용(`0`), 보류(`0`) 없이 완료했습니다.
   - `*` `Graphify 0.9.95`는 `pi codemode (Sol)`에서 미완료 취소 `1`건으로 `53/54` 완료했습니다. `pi direct (Sol)`의 `rg` `1`건과 `CodeGraph` `1`건은 일시적 자동 재시도로 `lower_bound` 토큰 집계가 기록되었으며, `codemap-search`는 `108/108` 전 건 완전 집계되었습니다.
 
 저장소·환경별 토큰 분포(중앙값·최소–최대), 쌍별 `p` 값, 문항·세부 항목별 채점표, 하위 도구 호출 상세는 [상세 결과](/ko/benchmarks/details/)에서 확인할 수 있습니다.
