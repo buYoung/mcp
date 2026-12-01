@@ -6,20 +6,27 @@ import random
 from pathlib import Path
 
 from . import settings
+from ..target_specs import active_target
 from .core import digest, file_digest, read_json, require, write_json
 
-PROFILE = "grafana-routes"
-SOURCE_COMMIT = "c0a598f5a49abf2014f67e806075d8ad267c9efb"
-DATASET_MANIFEST_SHA256 = "33fdd791be316fd3912ea5b1a401763357fab73b5ec6078b5cb6fce8d597a2ed"
-TARGET_LOCK_SHA256 = "950823752ae08c33342ec17a6aeb6d6512aa1e509c6ad0aa768403a5a2c6fcf0"
-QUESTION_IDS = ("git-sync-job-dispatch", "alertmanager-config-autosync", "scope-annotation-filter")
+TARGET = active_target()
+PROFILE = TARGET["profile"]
+SOURCE_COMMIT = TARGET["source_commit"]
+SOURCE_REPO = TARGET["source_repo"]
+SOURCE_URL = TARGET["source_url"]
+SOURCE_DIR_NAME = TARGET["source_dir_name"]
+TARGET_FORBIDDEN_WORD = TARGET["forbidden_word"]
+GRADING_SUBJECT = TARGET["grading_subject"]
+DATASET_MANIFEST_SHA256 = TARGET["dataset_manifest_sha256"]
+TARGET_LOCK_SHA256 = "8dd51db13252ab96efc3a7f178a48e462ead34463d09590a9e5d07baffbfc079"
+QUESTION_IDS = TARGET["question_ids"]
 REPETITIONS = 3
 MEASUREMENT_MODES = ("direct", "codemode")
 ARM_IDS = ("codemap-search", "codegraph", "zvec-grep", "graphify", "codebase-memory-mcp", "rg")
-DATA = settings.ROOT / "data/grafana-routes-v6"
+DATA = settings.REPOSITORY / TARGET["data_relpath"]
 TARGETS = settings.ROOT / "data/grafana-comparison-targets-v1"
-PROFILE_PATH = settings.ROOT / "data/grafana-execution-v1.json"
-EVIDENCE = settings.ROOT / "evidence"
+PROFILE_PATH = settings.ROOT / "data" / TARGET["execution_profile_name"]
+EVIDENCE = settings.ROOT / TARGET["evidence_dir_name"]
 PREPARATION = settings.CACHE / "route-preparation"
 
 
@@ -41,13 +48,14 @@ def verify_bundle(root: Path) -> dict:
 
 def frozen_inputs() -> dict:
     hashes = {**verify_bundle(DATA), **verify_bundle(TARGETS)}
-    require(file_digest(DATA / "manifest.json") == DATASET_MANIFEST_SHA256, "Grafana manifest identity 변경")
+    require(file_digest(DATA / "manifest.json") == DATASET_MANIFEST_SHA256, "데이터셋 manifest identity 변경")
     require(file_digest(TARGETS / "targets.lock.json") == TARGET_LOCK_SHA256, "비교 대상 lock identity 변경")
     manifest = read_json(DATA / "manifest.json")
     lock = read_json(TARGETS / "targets.lock.json")
-    require(lock["dataset"]["manifest_sha256"] == DATASET_MANIFEST_SHA256, "dataset/lock 결합 오류")
-    require(manifest["source"]["commit"] == lock["dataset"]["source"]["commit"] == SOURCE_COMMIT,
-            "고정 Grafana commit 불일치")
+    dataset_entry = lock.get("datasets", {}).get(TARGET["id"], lock["dataset"])
+    require(dataset_entry["manifest_sha256"] == DATASET_MANIFEST_SHA256, "dataset/lock 결합 오류")
+    require(manifest["source"]["commit"] == dataset_entry["source"]["commit"] == SOURCE_COMMIT,
+            "고정 source commit 불일치")
     for name, metadata in manifest["files"].items():
         path = DATA / name
         require(file_digest(path) == metadata["sha256"] and path.stat().st_size == metadata["bytes"],
@@ -101,12 +109,12 @@ def load_profile() -> dict:
     require(tuple(profile["arm_ids"]) == ARM_IDS and profile["repetitions"] == REPETITIONS, "문항별 반복 계획 변경")
     require(tuple(profile["measurement_modes"]) == MEASUREMENT_MODES, "측정 모드 계약 변경")
     require(profile["concurrency"] == 4 and type(profile["seed"]) is int, "route 동시 실행 수/seed 변경")
-    require(profile["solver"] == {"model": "gpt-6.1-sol", "reasoning_effort": "medium"}, "풀이 모델 계약 변경")
+    require(profile["solver"] == {"model": "gpt-6.2-sol", "reasoning_effort": "medium"}, "풀이 모델 계약 변경")
     require(profile["solver_choices"] == [
-        {"model": "gpt-6.1-sol", "name": "GPT 6.1 Sol", "backend": "pi", "reasoning_effort": "medium", "provider": "openai-codex"},
+        {"model": "gpt-6.2-sol", "name": "GPT 6.2 Sol", "backend": "pi", "reasoning_effort": "medium", "provider": "openai-codex"},
         {"model": "claude-opus-5-5", "name": "Claude Opus 5.5", "backend": "pi", "reasoning_effort": "medium", "provider": "claude-bridge"},
     ], "풀이 모델 선택 계약 변경")
-    require(profile["grader"] == {"model": "gpt-6-astra", "reasoning_effort": "high"}, "채점 모델 계약 변경")
+    require(profile["grader"] == {"model": "gpt-6.2-astra", "reasoning_effort": "high"}, "채점 모델 계약 변경")
     require(profile["limits"] is None and "token_limit_basis" not in profile
             and profile["grader_timeout_seconds"] == 300
             and profile["execution_authorized"] is False,
@@ -220,7 +228,7 @@ def publish_contract() -> dict:
         "solver_runs": 0, "grader_runs": 0,
         "limitations": ["Full source validation belongs to index preparation.",
                         "Exact model account availability has not been exercised."]},
-        implementation=["benchmark/pi/route_contract.py", "benchmark/pi/settings.py", "benchmark/pi/data/grafana-execution-v1.json", "benchmark/pi/execution.py", "benchmark/pi/runner.py"])
+        implementation=["benchmark/target_specs.py", "benchmark/pi/route_contract.py", "benchmark/pi/settings.py", str(PROFILE_PATH.relative_to(settings.REPOSITORY)), "benchmark/pi/execution.py", "benchmark/pi/runner.py"])
 
 
 if __name__ == "__main__":

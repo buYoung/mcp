@@ -158,28 +158,26 @@ def capabilities() -> dict:
         agent = root / "agent"
         agent.mkdir(mode=0o700)
         write_models(agent, "openai-codex")
+        (root / "home").mkdir(mode=0o700)
         env = environment(agent_dir=agent, tmp=root, provider="openai-codex", token="model-free-dummy")
+        env["HOME"] = str(root / "home")  # Model-free bridge loading must not inspect operator HOME.
         probes = {}
-        adapter_config = root / "mcp-adapter.json"
-        write_json(adapter_config, {"settings": ADAPTER_SETTINGS, "mcpServers": {}})
+        write_json(agent / "mcp.json", {"autoEnableCodemode": False, "mcpServers": {}})
         for name, args in (("help", [*PRIVATE_FLAGS, "--help"]),
                            ("models", [*PRIVATE_FLAGS, "-e", tools["bridge_extension"], "--list-models"]),
-                           ("mcp_adapter_help", [*PRIVATE_FLAGS, "-e", tools["mcp_adapter_extension"],
-                                                 "--mcp-config", str(adapter_config), "--help"]),
+                           ("mcp_adapter_help", [*PRIVATE_FLAGS, "-e", tools["mcp_adapter_extension"], "--help"]),
                            ("private_auth_reference", ["auth", "check", "--provider", "openai-codex"])):
             result = subprocess.run([tools["node"], tools["pi_cli"], *args], cwd=root,
-                                    env={**env, "PI_MCP_CONFIG_MODE": "exclusive"} if name == "mcp_adapter_help" else env,
-                                    capture_output=True, text=True, timeout=60)
+                                    env=env, capture_output=True, text=True, timeout=60)
             require(result.returncode == 0, f"model-free pi probe 실패: {name}")
-            # The temporary config path differs per call; the recorded argv must stay comparable.
-            recorded = ["<temporary>/mcp-adapter.json" if arg == str(adapter_config) else arg for arg in args]
-            probes[name] = {"args": recorded, "exit_code": result.returncode, "output": result.stdout + result.stderr}
+            require("Failed to load extension" not in result.stderr, "pi extension load 실패")
+            probes[name] = {"args": args, "exit_code": result.returncode, "output": result.stdout + result.stderr}
         help_text = probes["help"]["output"]
         models = {tuple(line.split()[:2]) for line in probes["models"]["output"].splitlines()}
-        require({("openai-codex", "gpt-6.1-sol"), ("openai-codex", "gpt-6-astra"),
+        require({("openai-codex", "gpt-6.2-sol"), ("openai-codex", "gpt-6.2-astra"),
                  ("claude-bridge", "claude-opus-5-5")} <= models, "pinned pi 모델 목록 누락")
         require(probes["private_auth_reference"]["output"].strip() == "ready", "private pi auth reference 오류")
-        require("--mcp-config" in probes["mcp_adapter_help"]["output"], "pi-mcp-adapter 로드 실패")
+        require("--no-mcp" in probes["mcp_adapter_help"]["output"], "pi MCP option 누락")
     flags = ["--no-tools", "--no-mcp", "--no-extensions", "--no-approve", "--offline", "--session-dir", "--thinking"]
     require(all(flag in help_text for flag in flags), "pi 실행 옵션 누락")
     return {"backend": BACKEND, "version": tools["versions"]["pi"], "versions": tools["versions"],

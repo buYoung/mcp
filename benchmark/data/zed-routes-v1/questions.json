@@ -1,0 +1,17 @@
+{
+  "dataset_id": "zed-routes-v1",
+  "questions": [
+    {
+      "id": "agent-sandbox-isolation",
+      "prompt": "에이전트가 터미널 명령이나 외부 요청을 실행할 때 샌드박스로 파일 쓰기와 네트워크를 격리하고 권한을 확장하는 흐름을 다 확인해줘."
+    },
+    {
+      "id": "branch-diff-and-gutter-base",
+      "prompt": "깃 패널이나 변경 비교 화면에서 기준 브랜치와 현재 작업 내용을 함께 비교하고 편집기 여백 표시까지 이어지는 흐름을 다 확인해줘."
+    },
+    {
+      "id": "lsp-call-hierarchy",
+      "prompt": "편집기에서 함수의 호출 계층을 조회해 방향을 바꾸고 단계적으로 펼치며 이동하는 흐름을 원격 언어 서버 처리까지 다 확인해줘."
+    }
+  ]
+}

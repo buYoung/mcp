@@ -1,0 +1,886 @@
+{
+  "schema_version": 1,
+  "dataset_id": "zed-routes-v1",
+  "revision": 2,
+  "status": "content_frozen",
+  "source": {
+    "repository": "zed-industries/zed",
+    "commit": "985bbf42e684ef5b5a9312a6abf075aeafbaf5b9"
+  },
+  "target_release": "1.1.0",
+  "evidence_file": "evidence.json",
+  "grading_file": "grading.json",
+  "solver_questions_file": "questions.json",
+  "question_order": [
+    "agent-sandbox-isolation",
+    "branch-diff-and-gutter-base",
+    "lsp-call-hierarchy"
+  ],
+  "is_difficulty_empirically_validated": false,
+  "questions": [
+    {
+      "id": "agent-sandbox-isolation",
+      "languages": [
+        "rust"
+      ],
+      "cross_language_binding": "단일 Rust 워크스페이스 내부 다중 크레이트 계약이다. agent가 SandboxingFeatureFlag·AgentSettings·ThreadSandboxGrants로 권한을 판정해 acp_thread::SandboxWrap으로 전달하고, sandbox 크레이트가 OS 백엔드(Seatbelt·Bubblewrap·WSL)와 http_proxy 로컬 프록시를 구성하며, FetchTool도 동일한 호스트 허용 목록과 PinnedHost 금지 IP 검사를 공유한다.",
+      "scope": "에이전트가 터미널 명령이나 외부 HTTP 요청(fetch)을 실행할 때 샌드박스 활성 조건 판정 → 기본 파일 쓰기·보호 경로 구성 → 스레드·영구 권한 승격 및 DB 저장 → OS별 샌드박스 래핑 → 로컬 HTTP 프록시·PinnedHost SSRF 차단 → 생성 실패 시 폴백과 상태 UI 표시까지의 경로다. 개별 셸 명령 정규식 차단 규칙(check_hardcoded_security_rules)이나 파일 편집 도구 자체의 로직은 범위 밖이다.",
+      "prompt": "에이전트가 터미널 명령이나 외부 요청을 실행할 때 샌드박스로 파일 쓰기와 네트워크를 격리하고 권한을 확장하는 흐름을 다 확인해줘.",
+      "facts": [
+        {
+          "id": "S1",
+          "level": "core",
+          "statement": "샌드박스는 sandboxing 기능 플래그, 로컬 프로젝트, OS 백엔드 지원, 그리고 영구 allow_unsandboxed 설정이 꺼져 있을 때만 활성화된다. 이 상태에 따라 모델에 노출되는 terminal 도구 변형(일반 vs 샌드박스)과 프롬프트가 바뀌지만, 스레드 단위 unsandboxed 승격은 도구 구성을 바꾸지 않고 개별 실행만 래핑에서 제외한다.",
+          "required_links": [
+            "sandboxing 활성 조건(기능 플래그·로컬 프로젝트·OS 지원·!allow_unsandboxed) → 모델에 노출할 터미널 도구 변형 선택"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: sandboxing_enabled_for_project가 SandboxingFeatureFlag, 로컬 여부, allow_unsandboxed를 확인해 Thread가 SandboxedTerminalTool 또는 일반 TerminalTool을 고른다는 흐름을 보이면 된다. 시스템 프롬프트 세부 문구나 스레드 단위 예외를 모두 열거할 필요는 없다."
+          ],
+          "evidence_ids": [
+            "S01",
+            "S02",
+            "S03",
+            "S04",
+            "S42"
+          ]
+        },
+        {
+          "id": "S2",
+          "level": "core",
+          "statement": "기본 파일시스템 쓰기 허용 범위는 모델이 지정하는 작업 디렉터리(cwd)가 아니라 프로젝트의 워크트리 루트들에서 계산된다. 동시에 워크트리별 .git과 저장소의 git·common 디렉터리는 아직 .git이 없더라도 보호 경로로 지정해 쓰기를 막는다.",
+          "required_links": [
+            "프로젝트 워크트리 루트 → 기본 쓰기 허용 경로로 전달",
+            "워크트리 .git 및 저장소 git·common 디렉터리 → 보호 경로(쓰기 금지)로 전달"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: sandbox_worktree_writable_paths가 프로젝트 워크트리 경로를 SandboxWrap.writable_paths로 넘긴다는 점을 보이면 된다.",
+            "RL2 대체: sandbox_git_dirs가 .git 및 저장소 메타데이터 디렉터리를 protected_paths로 넘겨 쓰기를 막는다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "S05",
+            "S06",
+            "S38"
+          ]
+        },
+        {
+          "id": "S3",
+          "level": "core",
+          "statement": "명령이 기본 범위를 넘는 네트워크·쓰기·비격리 실행을 요청하면 SandboxRequest의 needs_escalation이 승인 프롬프트를 요구하며 비어 있지 않은 reason이 필요하다. 스레드 승인 기록(ThreadSandboxGrants)과 영구 설정(SandboxPermissions)의 합집합이 호스트 패턴 포함 관계나 정규화 하위 트리 포함으로 이미 요청을 덮으면 재승인을 생략하며, 스레드 승인은 DB의 DbSandboxGrants로 저장된다.",
+          "required_links": [
+            "기본 범위 초과 요청(SandboxRequest) → 스레드·영구 승인 합집합(covers_with_persistent)으로 충족 여부 판정 후 미충족 시 승인 요청",
+            "스레드 단위 승인(ThreadSandboxGrants) → DB 스레드 레코드(DbSandboxGrants)에 직렬화·복원"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: needs_escalation과 authorize_sandbox 및 ThreadSandboxGrants와 persistent SandboxPermissions 합집합 검사를 보이면 된다. reason 필수 검사는 선택 사항이다.",
+            "RL2 대체: ThreadSandboxGrants::to_db/from_db 또는 DbThread.sandbox_grants(DbSandboxGrants) 저장 경로를 보이면 된다."
+          ],
+          "evidence_ids": [
+            "S07",
+            "S08",
+            "S09",
+            "S10",
+            "S11"
+          ]
+        },
+        {
+          "id": "S4",
+          "level": "core",
+          "statement": "acp_thread의 prepare_sandbox_wrap은 SandboxWrap::to_policy로 정책(SandboxPolicy)을 만든 뒤 Sandbox::new와 Sandbox::wrap을 호출해 명령을 래핑한다. Sandbox::wrap은 OS에 따라 macOS Seatbelt, Linux Bubblewrap(bwrap), Windows WSL Bubblewrap 백엔드로 분기하며, 반환된 Sandbox 핸들은 명령 종료까지 Terminal이 보유한다.",
+          "required_links": [
+            "SandboxWrap::to_policy → Sandbox::new/wrap으로 OS별 백엔드(Seatbelt·Bubblewrap·WSL) 명령 래핑"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: prepare_sandbox_wrap이 SandboxPolicy를 생성해 Sandbox::wrap에서 macOS/Linux/Windows 백엔드로 위임한다는 연결을 보이면 된다. 3개 OS 중 2개 이상 또는 플랫폼 분기 구조와 Terminal의 _sandbox 수명 보관을 인용하면 충족한다."
+          ],
+          "evidence_ids": [
+            "S12",
+            "S13",
+            "S14",
+            "S15",
+            "S16",
+            "S17"
+          ]
+        },
+        {
+          "id": "S5",
+          "level": "core",
+          "statement": "제한된 호스트 허용 네트워크가 필요하면 Sandbox::ensure_restricted_proxy가 명령당 인프로세스 http_proxy를 띄우고 환경변수(HTTP_PROXY·HTTPS_PROXY 등)를 그 포트로 지정하며 NO_PROXY를 비운다. 프록시는 정책 거부 시에만 511 Network Authentication Required(Via·Proxy-Status 헤더 포함)를 반환하고, 그 외 연결·입력 오류는 프록시 흔적을 남기지 않고 조용히 닫는다.",
+          "required_links": [
+            "제한 네트워크 정책 → 명령별 인프로세스 http_proxy 기동 및 프록시 환경변수 주입",
+            "프록시 정책 거부 → 511 응답 반환(일반 네트워크 오류는 무응답 종료와 구분)"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: ensure_restricted_proxy가 ProxyHandle을 시작하고 apply_proxy_env로 프록시 환경변수를 주입한다는 점을 보이면 된다.",
+            "RL2 대체: deny_request가 정책 거부에만 511을 보내고 다른 오류는 조용히 닫는다는 점을 보이면 된다. 헤더 이름 전체 열거는 필수 아님."
+          ],
+          "evidence_ids": [
+            "S18",
+            "S19",
+            "S20",
+            "S21"
+          ]
+        },
+        {
+          "id": "S6",
+          "level": "core",
+          "statement": "http_proxy의 HostPattern은 IP 리터럴과 로컬 호스트를 거부하고, PinnedHost::resolve_for_allowlist는 루프백·사설·링크로컬 대역(is_forbidden_ip)으로만 해석되는 DNS를 차단해 DNS 리바인딩과 SSRF를 막으며 검증된 주소에 연결을 고정한다. FetchTool은 OS 샌드박스 안에서 돌지 않지만 같은 호스트 승인 흐름과 금지 IP 검사를 최초 URL뿐 아니라 모든 리다이렉트 홉마다 다시 적용한다.",
+          "required_links": [
+            "PinnedHost·is_forbidden_ip → 사설·루프백·링크로컬 IP 및 DNS 리바인딩 차단 후 검증 주소로 연결",
+            "FetchTool → 공유 호스트 승인 및 금지 IP 검사를 리다이렉트 각 홉마다 재적용"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: plan_route/PinnedHost가 금지 대역 IP를 거부하고 vetted 주소로 직접 연결한다는 점을 보이면 된다.",
+            "RL2 대체: FetchTool::run이 자동 리다이렉트를 끄고 홉마다 authorize_sandbox와 verify_host_not_forbidden을 호출한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "S22",
+            "S23",
+            "S24",
+            "S25",
+            "S26",
+            "S27"
+          ]
+        },
+        {
+          "id": "S7",
+          "level": "core",
+          "statement": "샌드박스를 생성할 수 없을 때 조용히 비격리로 폴백하지 않는다. Linux(및 실행 시점 Windows WSL)에서는 can_create_sandbox 실패 사유(LinuxWslSandboxError)를 사용자에게 보여 재시도·비격리 허용·거부를 선택하게 하며, 스레드 단위 폴백 허용은 모델 요청 unsandboxed와 별도의 sandbox_fallback 필드에 기록된다.",
+          "required_links": [
+            "샌드박스 생성/프로브 실패 → 무음 실행 대신 폴백 승인 프롬프트(또는 fail-closed 중단) 및 sandbox_fallback 기록"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: terminal_tool이 can_create_sandbox 실패 시 Linux에서 authorize_sandbox_fallback(Retry/RunUnsandboxed/Deny)을 묻고, 비-Linux에서는 실패 종료하며, 스레드 폴백을 sandbox_fallback으로 구분 기록한다는 흐름을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "S28",
+            "S29",
+            "S30"
+          ]
+        },
+        {
+          "id": "SE1",
+          "level": "extended",
+          "statement": "심볼릭 링크 TOCTOU를 막기 위해 쓰기 승인은 승인 시점의 정규화 경로와 열린 파일 디스크립터(CanonicalPathBuf·GrantableWriteDir)로 고정된다. 적용 시점의 SandboxWrap::to_policy는 사라진 승인 경로를 새로 만들지 않고 실패시키며, 쓰기 경로와 보호 경로의 겹침도 경로 문자열이 아니라 캡처된 대상 기준으로 검사한다.",
+          "required_links": [
+            "승인 시점 정규화 경로·FD 고정 → 적용 시점 재검증(미생성 fail-closed) 및 캡처 기반 보호 경로 겹침 검사"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: CanonicalPathBuf/GrantableWriteDir 또는 granted_write_path_to_location으로 심볼릭 링크 치환을 막고 validate_writable_paths_do_not_overlap_protected_paths로 겹침을 검증한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "S06",
+            "S12",
+            "S31",
+            "S32",
+            "S33"
+          ]
+        },
+        {
+          "id": "SE2",
+          "level": "extended",
+          "statement": "설정 화면(sandbox_settings.rs)은 '샌드박스 활성화' 토글로 보여주지만 실제 저장되는 설정 키는 반전된 allow_unsandboxed다. 또한 covers_with_persistent는 allow_unsandboxed가 켜지면 아예 일반 terminal 도구가 노출된다는 이유로 이 영구 설정을 의도적으로 조회하지 않는다.",
+          "required_links": [
+            "설정 UI의 샌드박스 토글 ↔ allow_unsandboxed 반전 저장(또는 covers_with_persistent가 영구 allow_unsandboxed를 의도적으로 제외)"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: sandbox_settings.rs에서 !allow_unsandboxed로 토글을 반전 저장하거나 ThreadSandboxGrants::covers_with_persistent가 allow_unsandboxed를 조회하지 않는 설계를 인용하면 된다."
+          ],
+          "evidence_ids": [
+            "S08",
+            "S34",
+            "S35",
+            "S36"
+          ]
+        },
+        {
+          "id": "SE3",
+          "level": "extended",
+          "statement": "단일 파일만 열린 워크트리는 <파일>/.git 같은 존재할 수 없는 보호 경로를 합성하지만, SandboxWrap::to_policy는 캡처할 수 없는 보호 경로(NotADirectory 등)를 오류로 중단하지 않고 안전하게 건너뛴다.",
+          "required_links": [
+            "단일 파일 워크트리의 <파일>/.git 보호 경로 합성 → to_policy가 캡처 불가 보호 경로를 필터링해 건너뜀"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: sandbox_git_dirs가 단일 파일 워크트리에도 .git을 추가하고 SandboxWrap::to_policy의 filter_map(...ok())가 캡처 불가 보호 경로를 무시한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "S05",
+            "S12"
+          ]
+        },
+        {
+          "id": "SE4",
+          "level": "extended",
+          "statement": "스레드에 unsandboxed 또는 sandbox_fallback이 한 번 승인되어 unsandboxed_floor가 켜지면 이후 모든 명령이 샌드박스 없이 실행되며(SandboxNotAppliedReason::DisabledForThisThread 기록), 모델이 스코프 제한 권한만 요청하는 호출은 그대로 통과시키지 않고 인지하도록 거부한다.",
+          "required_links": [
+            "unsandboxed_floor 활성 → 이후 명령을 비격리 실행(DisabledForThisThread 기록)하고 범위 지정 승격 요청을 별도 거부"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: terminal_tool.rs의 unsandboxed_floor 분기가 스코프 승격을 거부하고 래핑 없이 실행하며 DisabledForThisThread를 기록한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "S37",
+            "S38"
+          ]
+        },
+        {
+          "id": "SE5",
+          "level": "extended",
+          "statement": "Linux/WSL의 bwrap 탐색은 setuid-root 바이너리를 보안상 거부(SetuidRejected)하며, UI의 SandboxStatusTooltip은 설정에 정의된 영구 정책(settings_thread_sandbox)과 현재 스레드에서 추가 허용된 정책(thread_sandbox)을 별도 섹션으로 분리해 표시한다.",
+          "required_links": [
+            "setuid-root bwrap 거부(SetuidRejected) 또는 UI 툴팁의 설정 정책·스레드 오버라이드 분리 표시"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: linux_bubblewrap.rs의 is_setuid_root 거부 경로와 thread_view.rs/sandbox_status_tooltip.rs의 설정·스레드 분리 표시 중 하나 이상을 정확히 연결해 인용하면 된다."
+          ],
+          "evidence_ids": [
+            "S28",
+            "S39",
+            "S40",
+            "S41"
+          ]
+        }
+      ],
+      "limitations": [
+        "OS 커널 수준의 실제 Seatbelt·Bubblewrap·WSL 실행 결과는 정적 코드 분석만으로 관측하지 않았다.",
+        "FetchTool의 verify_host_not_forbidden은 연결 직전 게이트이며 HttpClientWithUrl 자체가 연결 시 DNS를 다시 조회하는 잔여 창이 주석으로 명시되어 있다."
+      ],
+      "wrong_claims": [
+        "모델이 요청한 작업 디렉터리(cwd)가 자동으로 샌드박스의 쓰기 허용 경로에 포함된다.",
+        "bwrap 실행에 실패하거나 사용할 수 없으면 샌드박스가 자동으로 비격리 실행으로 조용히 폴백한다.",
+        "FetchTool도 터미널 명령처럼 OS 샌드박스(Seatbelt/bwrap) 프로세스 안에서 실행된다.",
+        "프록시에서 업스트림 연결이 실패하면 511 상태 코드를 반환한다."
+      ],
+      "context_notes": [
+        {
+          "id": "S-distractors",
+          "is_required": false,
+          "related_fact_ids": [
+            "S1",
+            "S3"
+          ],
+          "statement": "agent_settings::check_hardcoded_security_rules는 위험한 셸 패턴을 막는 별도의 도구 권한 정규식 규칙이며 OS 샌드박스 격리 레이어와 분리되어 있다. 언급해도 감점하지 않으며 구분 설명은 필수가 아니다.",
+          "evidence_ids": [
+            "S43"
+          ]
+        }
+      ],
+      "core_fact_count": 7,
+      "extended_fact_count": 5,
+      "difficulty_status": "structural_not_empirical",
+      "evidence_ids": [
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S05",
+        "S06",
+        "S07",
+        "S08",
+        "S09",
+        "S10",
+        "S11",
+        "S12",
+        "S13",
+        "S14",
+        "S15",
+        "S16",
+        "S17",
+        "S18",
+        "S19",
+        "S20",
+        "S21",
+        "S22",
+        "S23",
+        "S24",
+        "S25",
+        "S26",
+        "S27",
+        "S28",
+        "S29",
+        "S30",
+        "S31",
+        "S32",
+        "S33",
+        "S34",
+        "S35",
+        "S36",
+        "S37",
+        "S38",
+        "S39",
+        "S40",
+        "S41",
+        "S42",
+        "S43"
+      ]
+    },
+    {
+      "id": "branch-diff-and-gutter-base",
+      "languages": [
+        "rust"
+      ],
+      "cross_language_binding": "단일 Rust 워크스페이스 내부 다중 크레이트 계약이다. git_ui의 GitPanel(branch_mode)·BranchDiff·DiffMultibuffer와 zed의 quick_action_bar(GitDiffBaseSetting)가 project::git_store의 DiffBufferList·GitStore::display_diffs로 모이고, git::Repository::diff_tree가 merge-base 트리 비교를 수행하며, editor::git과 Editor Addon이 여백 표시와 상태 헤더에 반영한다.",
+      "scope": "깃 패널의 브랜치 비교 모드 전환과 기준 브랜치 해석 → DiffBufferList의 merge-base 트리 비교 및 상태 병합 → BranchDiff·DiffMultibuffer의 멀티버퍼 로드와 상태 오버라이드 → 전역 GitDiffBaseSetting에 따른 GitStore::display_diffs 공유 및 편집기 여백(gutter) diff 연동까지의 경로다. 커밋 그래프 렌더링, 원격 push/pull 인증, 스태시 UI는 범위 밖이다.",
+      "prompt": "깃 패널이나 변경 비교 화면에서 기준 브랜치와 현재 작업 내용을 함께 비교하고 편집기 여백 표시까지 이어지는 흐름을 다 확인해줘.",
+      "facts": [
+        {
+          "id": "B1",
+          "level": "core",
+          "statement": "GitPanel은 ChangesMode::Uncommitted와 ChangesMode::Branch(Option<BranchList>) 사이를 전환한다. DiffBufferList는 브랜치 모드일 때만 지연 생성되므로 미커밋 모드에서는 트리 diff를 실행하지 않으며, 미커밋 모드로 돌아가면 picked 기준 브랜치와 대기 중인 브랜치 조회 요청을 정리한다.",
+          "required_links": [
+            "GitPanel의 ChangesMode(Uncommitted ↔ Branch) 전환 → 브랜치 모드에서만 DiffBufferList를 생성·동기화"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: branch_mode.rs의 enter_branch_mode/enter_uncommitted_mode/sync_branch_list가 Branch 모드에서만 DiffBufferList를 만들고 Uncommitted 전환 시 picked를 비운다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B01",
+            "B02",
+            "B03",
+            "B07"
+          ]
+        },
+        {
+          "id": "B2",
+          "level": "core",
+          "statement": "BranchBase는 사용자가 고른 picked 기준이 있으면 우선 쓰고, 없으면 저장소의 기본 브랜치를 지연 조회(Shared<Task<()>>)한다. 동시·취소된 조회가 이전 결과를 덮어쓰지 않도록 default_lookup_count로 세대를 검증하며, 활성 BranchDiff 탭의 기준 변경은 FollowedBranchDiff 구독을 통해 패널 기준에도 동기화된다.",
+          "required_links": [
+            "BranchBase의 기준 해석(picked 우선 → 없으면 저장소 기본 브랜치를 지연 조회)",
+            "활성 BranchDiff 탭 구독(FollowedBranchDiff) → 탭에서 바뀐 기준 브랜치를 패널에 반영"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: BranchBase::effective가 picked를 우선 사용하고, 없을 때 resolve_default_branch/ensure_default_branch로 저장소 기본 브랜치를 지연 조회한다는 점을 보이면 된다.",
+            "RL2 대체: FollowedBranchDiff 또는 adopt_branch_diff_base가 활성 BranchDiff 탭의 DiffBase::Merge 기준을 패널로 채택한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B04",
+            "B05",
+            "B06"
+          ]
+        },
+        {
+          "id": "B3",
+          "level": "core",
+          "statement": "DiffBufferList(DiffBase::{Head, Index, Staged, Merge { base_ref }})는 GitStoreEvent(StatusesChanged·HeadChanged·BranchListChanged 등)를 구독하고 postage::watch 채널로 갱신을 병합한다. Merge 기준에서는 즉시 FileListChanged를 내보내지 않고 트리 diff 재로딩이 완료된 뒤에야 소비자에게 알린다.",
+          "required_links": [
+            "DiffBufferList의 GitStoreEvent 구독 → Merge 모드에서는 트리 diff 재로딩 완료 뒤 FileListChanged 발행"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: DiffBufferList::new가 GitStoreEvent(StatusesChanged·HeadChanged·BranchListChanged 등)를 구독해 갱신을 예약하고, is_merge_base()일 때는 즉시 발행하지 않고 reload_tree_diff 완료 후 FileListChanged를 발행한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B08",
+            "B09",
+            "B10"
+          ]
+        },
+        {
+          "id": "B4",
+          "level": "core",
+          "statement": "DiffBufferList::reload_tree_diff는 저장소의 diff_tree를 두 번 병렬 호출(try_join!)한다: 커밋 변경분인 DiffTreeType::MergeBase(base..HEAD)와 작업 트리까지 포함한 DiffTreeType::MergeBaseWithWorktree(base)다. git 크레이트의 Repository::diff_tree는 이 요청을 git diff 및 git merge-base 명령으로 실행한다.",
+          "required_links": [
+            "reload_tree_diff → MergeBase와 MergeBaseWithWorktree 두 diff_tree를 병렬 조회",
+            "Repository::diff_tree → git merge-base 기반 트리 비교 수행"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: reload_tree_diff가 committed_tree_diff(MergeBase)와 tree_diff(MergeBaseWithWorktree)를 함께 조회해 저장한다는 점을 보이면 된다.",
+            "RL2 대체: crates/git/src/repository.rs의 diff_tree가 DiffTreeType::MergeBase / MergeBaseWithWorktree를 처리한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B10",
+            "B11",
+            "B12"
+          ]
+        },
+        {
+          "id": "B5",
+          "level": "core",
+          "statement": "DiffBufferList::load_buffers는 작업 트리 상태(cached_status 중 status_overrides_tree 조건에 맞는 충돌·미추적 항목)와 tree_diff 항목을 합쳐 파일별 BufferDiff 로드(Merge 기준은 수정·삭제 파일에 base blob OID로 open_diff_since, 추가 파일은 빈 기준, 트리 항목이 없는 파일은 open_uncommitted_diff)를 만든다. DiffMultibuffer::refresh는 이를 정렬된 순서와 MAX_CONCURRENT_BUFFER_LOADS(16) 동시성 상한 아래 폴링해 각 BufferDiff의 hunk(또는 충돌) 발췌를 하나의 MultiBuffer와 SplittableEditor에 반영한다.",
+          "required_links": [
+            "작업 트리 상태(status_overrides_tree)와 tree_diff 항목 병합 → 파일별 BufferDiff 로드(기준 blob/빈 기준 open_diff_since 또는 미커밋 폴백)",
+            "DiffMultibuffer → 로드된 BufferDiff의 hunk(또는 충돌) 발췌를 MultiBuffer와 SplittableEditor에 등록·갱신"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: load_buffers(또는 build_statuses/status_overrides_tree)가 작업 트리 충돌·미추적 상태와 tree_diff를 합치고, load_buffer가 Merge 기준에서 수정·삭제는 base blob OID, 추가는 빈 기준으로 open_diff_since를 호출하며 트리 항목이 없는 파일은 open_uncommitted_diff를 쓴다는 점을 보이면 된다.",
+            "RL2 대체: DiffMultibuffer::refresh 또는 register_buffer/update_excerpts_for_path가 로드된 BufferDiff의 hunk(또는 conflict) 범위로 MultiBuffer/SplittableEditor 발췌를 갱신한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B14",
+            "B15",
+            "B33",
+            "B16",
+            "B17",
+            "B18"
+          ]
+        },
+        {
+          "id": "B6",
+          "level": "core",
+          "statement": "BranchDiff::new_with_base_ref는 DiffMultibuffer를 감싸 전용 HiddenDiffHunkRenderer와 편집 가능한 우측 편집기(rhs_editor)를 구성하고, BranchDiffAddon을 등록해 파일 헤더 상태가 merge-base 기준 상태를 따르게 한다. 툴바의 기준 브랜치 선택기에서 기준을 바꿀 때 GitStore의 공유 display_diff를 쓰는 탭이면 공유 목록을 수정하지 않고 별도 탭을 배포(deploy_branch_diff_with_base_ref)하며, 비공유 탭이면 기존 DiffBufferList에 set_merge_base(set_diff_base)를 호출해 제자리에서 기준만 교체한다.",
+          "required_links": [
+            "BranchDiff::new_with_base_ref → DiffMultibuffer 구성 및 전용 hunk 렌더러(HiddenDiffHunkRenderer) 설정(우측 편집 가능 또는 BranchDiffAddon 포함)",
+            "BranchDiff 툴바 기준 브랜치 변경 → 공유 display_diff 사용 시 별도 탭 배포로 보호 또는 비공유 탭 시 set_merge_base(set_diff_base)로 제자리 갱신"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: BranchDiff::new_with_base_ref가 DiffMultibuffer에 전용 hunk 렌더러(HiddenDiffHunkRenderer)를 설정하거나 우측 편집기 편집 가능/BranchDiffAddon 구성을 적용한다는 점을 보이면 된다.",
+            "RL2 대체: branch_diff.rs 툴바 선택기에서 uses_display_diff가 참이면 공유 display_diff를 수정하지 않고 deploy_branch_diff_with_base_ref로 별도 탭을 열거나, 거짓이면 set_merge_base→set_diff_base(DiffBase::Merge)로 제자리 갱신한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B20",
+            "B21",
+            "B37"
+          ]
+        },
+        {
+          "id": "B7",
+          "level": "core",
+          "statement": "전역 GitDiffBaseSetting(Head vs DefaultBranch, 퀵 액션 바나 설정에서 전환)이 DefaultBranch로 바뀌면 GitStore::set_diff_base가 기존 display_diffs를 비우고 저장소별 기본 브랜치용 DiffBufferList(ensure_display_diff)를 준비한다. 일반 편집기는 Editor::update_uncommitted_diff_for_buffer에서 GitStore::open_display_diff를 호출하며, DefaultBranch 모드에서는 base OID를 조회해 open_diff_since로 여백 diff를 계산하고(신규 파일은 빈 기준, 미해결 시 open_uncommitted_diff로 폴백) diff_hunk_renderer가 있는 전용 diff 편집기는 덮어쓰지 않는다.",
+          "required_links": [
+            "GitDiffBaseSetting(Head/DefaultBranch) → GitStore::set_diff_base·ensure_display_diff로 저장소별 display_diffs 관리",
+            "Editor::update_uncommitted_diff_for_buffer → GitStore::open_display_diff가 base OID로 open_diff_since(또는 open_uncommitted_diff)를 열어 편집기 여백에 반영"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: quick_action_bar.rs 또는 ProjectSettings.git.diff_base가 GitStore::set_diff_base/ensure_display_diff로 이어진다는 점을 보이면 된다.",
+            "RL2 대체: crates/editor/src/git.rs의 update_uncommitted_diff_for_buffer가 git_store.open_display_diff를 부르고 open_display_diff가 DefaultBranch일 때 open_diff_since, 아니면 open_uncommitted_diff를 반환한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B23",
+            "B24",
+            "B25",
+            "B26",
+            "B27",
+            "B28",
+            "B29",
+            "B30",
+            "B31",
+            "B35",
+            "B36"
+          ]
+        },
+        {
+          "id": "BE1",
+          "level": "extended",
+          "statement": "reload_tree_diff가 실패(예: 삭제된 기준 브랜치)해도 DiffBufferList는 내부 이전 목록을 유지하고 BranchList::shown_files가 tree_diff_error를 보고 화면에서만 숨긴다. 또한 spawn_reload_tree_diff는 오류 문자열이 이전과 달라졌을 때만 FileListChanged를 발행해, 상태 틱마다 재시도하더라도 편집기 여백이 반복 갱신되지 않게 막는다.",
+          "required_links": [
+            "트리 diff 재로드 실패 → 이전 목록 숨김(tree_diff_error) 및 동일 오류 메시지 중복 FileListChanged 발행 억제"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: spawn_reload_tree_diff가 this.tree_diff_error.as_ref() != Some(&error)일 때만 FileListChanged를 내보내거나 BranchList::shown_files가 오류 시 None을 반환한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B01",
+            "B09"
+          ]
+        },
+        {
+          "id": "BE2",
+          "level": "extended",
+          "statement": "BranchDiff::deploy_branch_diff는 저장소에 기본 브랜치가 없으면 빈 브랜치 diff 대신 ProjectDiff로 폴백한다. 반대로 기본 브랜치가 있고 전역 diff_base가 DefaultBranch이면 새 DiffBufferList를 중복 생성하지 않고 git_store.ensure_display_diff를 그대로 공유한다.",
+          "required_links": [
+            "기본 브랜치 부재 시 ProjectDiff 폴백 또는 DefaultBranch 설정 시 ensure_display_diff 재사용"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: deploy_branch_diff가 base_ref가 None이면 ProjectDiff::deploy_at을 호출하고, DefaultBranch면 ensure_display_diff로 얻은 리스트를 deploy_branch_diff_with_base_ref에 넘긴다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B32"
+          ]
+        },
+        {
+          "id": "BE3",
+          "level": "extended",
+          "statement": "BranchDiff는 우측 편집기에 BranchDiffAddon(Editor Addon 트레이트의 override_status_for_buffer_id 구현)을 등록해, 비교 탭 파일 헤더의 Git 상태 표시가 기본 HEAD 상태가 아닌 DiffBufferList의 merge-base 기준 상태(status_for_buffer_id)를 따르게 재정의한다.",
+          "required_links": [
+            "BranchDiffAddon::override_status_for_buffer_id → 비교 탭 파일 헤더 상태를 DiffBufferList의 merge-base 상태(status_for_buffer_id)로 재정의"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: BranchDiff::new_with_base_ref가 rhs_editor에 BranchDiffAddon을 등록하고 BranchDiffAddon::override_status_for_buffer_id가 DiffBufferList::status_for_buffer_id로 위임한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B19",
+            "B20",
+            "B22"
+          ]
+        },
+        {
+          "id": "BE4",
+          "level": "extended",
+          "statement": "DiffTreeType::MergeBaseWithWorktree는 인덱스나 커밋에서 삭제된 뒤 디스크에 다시 생성된 파일(또는 심볼릭 링크)을 git diff만으로는 삭제 상태로 오판하는 문제를 보정하기 위해, git merge-base와 git ls-tree -- <path>로 merge-base 시점의 blob·모드를 직접 대조한다.",
+          "required_links": [
+            "삭제 후 재생성된 파일/심볼릭 링크 → git merge-base와 ls-tree로 merge-base 기준과 직접 비교 보정"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: crates/git/src/repository.rs의 diff_tree에서 recreated 파일 목록에 대해 git merge-base와 ls-tree를 실행해 보정하는 흐름을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B13"
+          ]
+        },
+        {
+          "id": "BE5",
+          "level": "extended",
+          "statement": "DiffBufferList::set_diff_base가 새 기준을 받으면 committed_tree_diff·tree_diff·statuses_by_path·tree_diff_error와 진행 중인 tree_diff_base_task를 모두 초기화하고, FileListChanged와 구분되는 BranchDiffEvent::DiffBaseChanged 이벤트를 발행한다.",
+          "required_links": [
+            "DiffBufferList::set_diff_base → 기존 트리 diff·상태·진행 작업 초기화 후 DiffBaseChanged 발행"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: set_diff_base가 캐시 필드와 tree_diff_base_task를 비우고 BranchDiffEvent::DiffBaseChanged를 emit한 뒤 update_needed를 깨운다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "B34"
+          ]
+        }
+      ],
+      "limitations": [
+        "원격(SSH) 저장소의 실제 네트워크 지연이나 Git CLI 실행 시간은 정적 코드 분석으로 측정하지 않았다.",
+        "Editor::update_uncommitted_diff_for_buffer는 diff_hunk_renderer가 이미 설정된 전용 diff 편집기에서는 display diff를 덧붙이지 않는다."
+      ],
+      "wrong_claims": [
+        "GitPanel이 미커밋 모드일 때도 백그라운드에서 계속 merge-base 트리 diff를 계산한다.",
+        "편집기 여백(gutter)은 항상 HEAD 기준 미커밋 diff만 표시하며 기본 브랜치 설정(DefaultBranch)의 영향을 받지 않는다.",
+        "BranchDiff 툴바에서 공유 display_diff를 쓰는 탭의 기준 브랜치를 바꾸면 전역 display_diff 목록을 직접 덮어써 일반 편집기 여백 기준까지 바꾼다.",
+        "BranchDiff 탭의 파일 헤더 상태는 DiffBufferList의 merge-base 상태가 아니라 항상 기본 HEAD 상태만 표시한다."
+      ],
+      "context_notes": [
+        {
+          "id": "B-distractors",
+          "is_required": false,
+          "related_fact_ids": [
+            "B7"
+          ],
+          "statement": "BufferDiffSnapshot의 secondary_diff는 staged/unstaged 이중 상태를 표현하는 구조이고, DefaultBranch 여백 diff는 GitStore::open_display_diff가 open_diff_since(DiffKind::SinceOid)로 base blob 기준 단일 BufferDiff를 여는 경로다. 언급해도 감점하지 않으며 구분 설명은 필수가 아니다.",
+          "evidence_ids": [
+            "B30",
+            "B35"
+          ]
+        }
+      ],
+      "core_fact_count": 7,
+      "extended_fact_count": 5,
+      "difficulty_status": "structural_not_empirical",
+      "evidence_ids": [
+        "B01",
+        "B02",
+        "B03",
+        "B04",
+        "B05",
+        "B06",
+        "B07",
+        "B08",
+        "B09",
+        "B10",
+        "B11",
+        "B12",
+        "B13",
+        "B14",
+        "B15",
+        "B16",
+        "B17",
+        "B18",
+        "B19",
+        "B20",
+        "B21",
+        "B22",
+        "B23",
+        "B24",
+        "B25",
+        "B26",
+        "B27",
+        "B28",
+        "B29",
+        "B30",
+        "B31",
+        "B32",
+        "B33",
+        "B34",
+        "B35",
+        "B36",
+        "B37"
+      ]
+    },
+    {
+      "id": "lsp-call-hierarchy",
+      "languages": [
+        "rust"
+      ],
+      "cross_language_binding": "단일 Rust 워크스페이스 내부 다중 크레이트 계약이다. zed·editor 메뉴와 call_hierarchy 모달이 project::Project와 project::LspStore를 호출하고, lsp·dynamic_registration이 서버 기능을 협상하며, 원격 프로젝트에서는 proto·rpc(proto_client)를 거쳐 호스트 LspStore의 query_lsp_locally로 프록시되고, picker의 SelectChild/SelectParent와 Editor 하이라이트가 계층 탐색과 미리보기를 처리한다.",
+      "scope": "LSP 호출 계층(call hierarchy) 기능의 클라이언트·서버 능력 협상 및 동적 등록 → 액션 진입과 CallHierarchyView 모달 생성 → prepareCallHierarchy 다중 서버 팬아웃·중복 제거 → incomingCalls/outgoingCalls의 원본 server_id 고정 및 원격 proto/rpc 프록시 → Picker 기반 단계적 펼침·접기·방향 전환 → 동일 버퍼 미리보기 하이라이트와 확정 이동·닫힘 복구까지의 경로다. 다른 LSP 탐색(정의 이동·참조 찾기)이나 언어 서버 자체 구현은 범위 밖이다.",
+      "prompt": "편집기에서 함수의 호출 계층을 조회해 방향을 바꾸고 단계적으로 펼치며 이동하는 흐름을 원격 언어 서버 처리까지 다 확인해줘.",
+      "facts": [
+        {
+          "id": "C1",
+          "level": "core",
+          "statement": "LSP 클라이언트는 초기화 능력에 CallHierarchyClientCapabilities(dynamic_registration: true)를 광고하고, LspStore의 dynamic_registration은 서버가 보내는 textDocument/prepareCallHierarchy 동적 등록과 해제를 받아 call_hierarchy_provider 능력에 반영한다.",
+          "required_links": [
+            "클라이언트 CallHierarchyClientCapabilities 광고 및 dynamic_registration의 textDocument/prepareCallHierarchy 등록·해제"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: crates/lsp/src/lsp.rs의 call_hierarchy 능력 광고와 crates/project/src/lsp_store/dynamic_registration.rs의 textDocument/prepareCallHierarchy 처리 중 핵심 등록 경로를 인용하면 된다."
+          ],
+          "evidence_ids": [
+            "C01",
+            "C02",
+            "C03"
+          ]
+        },
+        {
+          "id": "C2",
+          "level": "core",
+          "statement": "ShowIncomingCalls·ShowOutgoingCalls·ToggleDirection 액션은 zed_actions에 정의되고 앱 메뉴, 편집기 컨텍스트 메뉴, 그리고 call_hierarchy::init이 등록한 전체 편집기(editor.mode().is_full()) 리스너에 연결된다. 실행 시 toggle_call_hierarchy가 워크스페이스 모달로 CallHierarchyView를 열고, 진입 직전의 편집기 스크롤 위치(prev_scroll_position)를 저장한다.",
+          "required_links": [
+            "호출 계층 액션(ShowIncomingCalls/ShowOutgoingCalls) → CallHierarchyView 모달 생성 및 기존 스크롤 위치 저장"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: call_hierarchy::init/CallHierarchyView::register가 편집기 액션을 toggle_call_hierarchy로 연결해 워크스페이스 모달과 CallHierarchyView::new를 연다는 흐름을 보이면 된다. 메뉴 위치 전체 열거는 필수 아님."
+          ],
+          "evidence_ids": [
+            "C04",
+            "C05",
+            "C06",
+            "C07",
+            "C08",
+            "C09",
+            "C34"
+          ]
+        },
+        {
+          "id": "C3",
+          "level": "core",
+          "statement": "CallHierarchyDelegate::fetch_root는 커서 위치의 버퍼·앵커로 Project::prepare_call_hierarchy → LspStore::prepare_call_hierarchy를 호출한다. 로컬에서는 request_multiple_lsp_locally로 지원 서버들에 PrepareCallHierarchy(impl LspCommand)를 팬아웃하고, 응답을 버퍼 앵커 기반 CallHierarchyItem으로 변환한 뒤 dedup_call_hierarchy_items로 중복을 제거한다.",
+          "required_links": [
+            "fetch_root → Project·LspStore::prepare_call_hierarchy의 다중 서버 팬아웃 및 CallHierarchyItem 변환",
+            "응답 항목 → dedup_call_hierarchy_items로 중복 제거"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: fetch_root → project.prepare_call_hierarchy → lsp_store.prepare_call_hierarchy(request_multiple_lsp_locally / PrepareCallHierarchy) 흐름을 보이면 된다.",
+            "RL2 대체: prepare_call_hierarchy가 dedup_call_hierarchy_items로 결과를 중복 제거한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "C10",
+            "C11",
+            "C12",
+            "C13",
+            "C14",
+            "C35"
+          ]
+        },
+        {
+          "id": "C4",
+          "level": "core",
+          "statement": "후속 incoming_calls와 outgoing_calls 조회는 버퍼의 모든 서버로 팬아웃하지 않고, prepare 단계에서 항목에 기록된 원래 server_id(LanguageServerToQuery::Other(server_id))로만 전송한다. GetIncomingCalls·GetOutgoingCalls는 이미 서버가 발급한 항목에 동작하므로 별도 능력 게이트를 두지 않고(check_capabilities = true), 불투명한 LSP data JSON 페이로드도 그대로 왕복 직렬화한다.",
+          "required_links": [
+            "후속 incoming_calls/outgoing_calls → 항목의 원본 item.server_id로 단일 서버 지정 전송",
+            "CallHierarchyItem의 불투명 data 페이로드 → LSP/proto 변환 시 보존"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: LspStore::incoming_calls/outgoing_calls가 LanguageServerToQuery::Other(server_id)를 사용한다는 점을 보이면 된다.",
+            "RL2 대체: CallHierarchyItem.data가 call_hierarchy_item_to_proto/to_lsp에서 유지된다는 점을 보이면 된다. check_capabilities=true 언급은 선택 사항이다."
+          ],
+          "evidence_ids": [
+            "C12",
+            "C15",
+            "C16",
+            "C17"
+          ]
+        },
+        {
+          "id": "C5",
+          "level": "core",
+          "statement": "원격 프로젝트(upstream_client 존재)에서는 LspStore가 PrepareCallHierarchy·GetIncomingCalls·GetOutgoingCalls 요청을 proto/rpc(proto_client)로 호스트에 전송한다. 호스트 LspStore는 proto Request 핸들러에서 버퍼 버전을 동기화(wait_for_version)하고 query_lsp_locally로 로컬 언어 서버에 실행한 뒤 응답을 다시 원격 버퍼 앵커로 역직렬화한다.",
+          "required_links": [
+            "원격 LspStore(upstream_client) → proto·rpc(PrepareCallHierarchy/GetIncomingCalls/GetOutgoingCalls)로 호스트에 프록시",
+            "호스트 LspStore 핸들러 → query_lsp_locally 실행 및 응답 역직렬화"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: lsp_store.rs의 upstream_client 분기와 proto.rs/rpc/proto_client.rs의 3종 호출 계층 메시지 라우팅을 보이면 된다.",
+            "RL2 대체: lsp_store.rs의 Request::{PrepareCallHierarchy, GetIncomingCalls, GetOutgoingCalls}가 query_lsp_locally를 호출하고 response_from_proto로 복원한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "C11",
+            "C15",
+            "C17",
+            "C18",
+            "C19",
+            "C20",
+            "C21"
+          ]
+        },
+        {
+          "id": "C6",
+          "level": "core",
+          "statement": "CallHierarchyDelegate는 공용 Picker의 SelectChild·SelectParent 액션(select_child/select_parent)을 연결해 선택한 항목을 새 루트로 root_stack에 쌓으며 단계적으로 펼치고(expand_selected) 상위 루트로 되돌린다(collapse_to_parent). 방향 전환(set_mode)은 현재 루트를 유지한 채 반대 방향 호출을 다시 조회하고 검색어를 비우며, fetch_calls는 호출 지점 정렬과 시그니처 라벨 부착(attach_labels)을 수행한다.",
+          "required_links": [
+            "Picker의 SelectChild/SelectParent → root_stack 기반 expand_selected·collapse_to_parent로 단계적 호출 재조회",
+            "CallHierarchyView::set_mode → 방향(Incoming↔Outgoing) 전환 시 현재 루트로 재조회"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: picker.rs/render.rs의 select_child/select_parent가 CallHierarchyDelegate의 expand_selected/collapse_to_parent(root_stack + load_calls)를 호출한다는 점을 보이면 된다.",
+            "RL2 대체: set_mode가 mode를 바꾸고 root_item에 대해 load_calls를 다시 부른다는 점을 보이면 된다(같은 모드 재호출 시 닫히는 동작 포함)."
+          ],
+          "evidence_ids": [
+            "C22",
+            "C23",
+            "C24",
+            "C25",
+            "C26",
+            "C27",
+            "C28"
+          ]
+        },
+        {
+          "id": "C7",
+          "level": "core",
+          "statement": "목록에서 항목을 고르면 preview_selected가 현재 열린 버퍼에 CallHierarchyPreview 행 하이라이트와 중앙 자동 스크롤을 적용한다. 확정(confirm)하면 복원용 prev_scroll_position을 비우고 대상 버퍼를 활성 팬(보조 확정 시 인접 팬)에 열어 커서를 이동하며, 취소·닫힘 시에는 restore_editor가 하이라이트를 지우고 원래 스크롤 위치로 되돌린다.",
+          "required_links": [
+            "선택 변경(preview_selected) → CallHierarchyPreview 행 하이라이트와 중앙 스크롤 미리보기",
+            "확정(confirm) 시 대상 위치 이동(prev_scroll_position 해제) vs 닫힘(dismissed) 시 하이라이트 제거 및 원래 스크롤 복구"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: preview_selected가 editor.highlight_rows::<CallHierarchyPreview>와 Autoscroll::center()를 호출한다는 점을 보이면 된다.",
+            "RL2 대체: confirm이 prev_scroll_position을 None으로 지우고 open_project_item으로 이동하며, dismissed/restore_editor가 하이라이트 해제와 스크롤 복구를 수행한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "C29",
+            "C30"
+          ]
+        },
+        {
+          "id": "CE1",
+          "level": "extended",
+          "statement": "언어 서버가 아직 버퍼에 붙기 전에 모달을 연 경우를 복구하기 위해, CallHierarchyView는 Project::LanguageServerBufferRegistered(및 LspStore 이벤트)를 구독하고 root_item이 비어 있으며 등록된 버퍼가 queried_buffer와 일치할 때만 retry_empty_hierarchy로 fetch_root를 재시도한다.",
+          "required_links": [
+            "LanguageServerBufferRegistered 이벤트 + root_item 비어 있음 + queried_buffer 일치 → retry_empty_hierarchy로 fetch_root 재시도"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: CallHierarchyView::new의 프로젝트/LspStore 구독이 retry_empty_hierarchy를 통해 빈 결과일 때만 fetch_root를 다시 부른다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "C31",
+            "C32"
+          ]
+        },
+        {
+          "id": "CE2",
+          "level": "extended",
+          "statement": "preview_selected는 편집기 스냅샷이 단일 버퍼(as_singleton)이고 remote_id가 대상 호출의 버퍼 remote_id와 같을 때만 하이라이트를 적용해, 탐색 도중 다른 파일로 탭이 바뀌는 것을 피한다.",
+          "required_links": [
+            "preview_selected의 동일 버퍼(remote_id 일치) 검사 → 타 파일 호출은 탐색 중 미리보기 생략"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: preview_selected가 as_singleton과 buffer_snapshot.remote_id() != call.target.buffer.read(cx).remote_id()를 검사해 early return한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "C29"
+          ]
+        },
+        {
+          "id": "CE3",
+          "level": "extended",
+          "statement": "dedup_call_hierarchy_items는 (buffer.entity_id(), selection_range, name) 조합을 키로 중복 항목을 걸러내므로, 여러 언어 서버가 같은 심볼을 반환해도 루트가 중복되지 않으면서 채택된 항목의 server_id가 유지된다.",
+          "required_links": [
+            "dedup_call_hierarchy_items의 (buffer entity_id, selection_range, name) 기준 중복 제거"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: lsp_store.rs의 dedup_call_hierarchy_items가 버퍼·선택 범위·이름 조합으로 중복을 제거한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "C14"
+          ]
+        },
+        {
+          "id": "CE4",
+          "level": "extended",
+          "statement": "호스트 LspStore의 원격 Request::GetIncomingCalls·GetOutgoingCalls 핸들러는 item.server_id가 빠진 메시지를 오류로 거부하고, 존재할 때만 Some(item_server_id) 단일 서버로 query_lsp_locally를 실행한다.",
+          "required_links": [
+            "원격 후속 호출 핸들러 → item.server_id 누락 시 오류 반환, 존재 시 해당 단일 서버로만 라우팅"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: lsp_store.rs의 Request::GetIncomingCalls/GetOutgoingCalls가 item.server_id를 추출해 Some(item_server_id)로 query_lsp_locally를 호출한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "C21"
+          ]
+        },
+        {
+          "id": "CE5",
+          "level": "extended",
+          "statement": "CallHierarchyView는 ModalView::on_before_dismiss에서도 restore_editor를 호출해, 피커 내부 dismissed 경로뿐 아니라 외부 클릭이나 모달 전환으로 닫힐 때도 하이라이트와 스크롤 위치가 원복되도록 보장한다.",
+          "required_links": [
+            "ModalView::on_before_dismiss → restore_editor 호출로 외부 닫힘 시에도 하이라이트·스크롤 원복"
+          ],
+          "accepted_alternatives": [
+            "RL1 대체: CallHierarchyView의 impl ModalView on_before_dismiss가 picker.delegate.restore_editor를 호출한다는 점을 보이면 된다."
+          ],
+          "evidence_ids": [
+            "C33"
+          ]
+        }
+      ],
+      "limitations": [
+        "언어 서버(rust-analyzer 등) 내부의 호출 그래프 계산 정확도나 원격 SSH 실제 지연은 정적 코드 분석으로 측정하지 않았다.",
+        "CallHierarchyView::register는 editor.mode().is_full()인 전체 편집기에만 액션을 등록한다."
+      ],
+      "wrong_claims": [
+        "incoming_calls와 outgoing_calls 후속 요청도 prepare_call_hierarchy처럼 버퍼에 연결된 모든 언어 서버로 팬아웃한다.",
+        "호출 계층 탐색 중 다른 파일의 호출자를 선택하면 즉시 그 파일로 편집기 탭을 전환해 미리보기한다.",
+        "호출 계층은 로컬 언어 서버에서만 동작하며 원격(SSH) 프로젝트에서는 proto/rpc로 프록시되지 않는다.",
+        "CallHierarchyView에서 방향을 전환(set_mode)하면 모달을 닫고 처음부터 prepare_call_hierarchy를 다시 실행한다."
+      ],
+      "context_notes": [
+        {
+          "id": "C-distractors",
+          "is_required": false,
+          "related_fact_ids": [
+            "C2",
+            "C6"
+          ],
+          "statement": "CallHierarchySettingsContent::modal_max_width는 모달 너비 설정이며, set_mode에 현재와 같은 방향을 다시 전달하면 방향 전환 대신 모달을 닫는다(DismissEvent). 언급해도 감점하지 않으며 필수 사실은 아니다.",
+          "evidence_ids": [
+            "C23",
+            "C34"
+          ]
+        }
+      ],
+      "core_fact_count": 7,
+      "extended_fact_count": 5,
+      "difficulty_status": "structural_not_empirical",
+      "evidence_ids": [
+        "C01",
+        "C02",
+        "C03",
+        "C04",
+        "C05",
+        "C06",
+        "C07",
+        "C08",
+        "C09",
+        "C10",
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C16",
+        "C17",
+        "C18",
+        "C19",
+        "C20",
+        "C21",
+        "C22",
+        "C23",
+        "C24",
+        "C25",
+        "C26",
+        "C27",
+        "C28",
+        "C29",
+        "C30",
+        "C31",
+        "C32",
+        "C33",
+        "C34",
+        "C35"
+      ]
+    }
+  ]
+}

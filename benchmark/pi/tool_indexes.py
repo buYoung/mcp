@@ -81,23 +81,23 @@ def prepare_source(emit=print) -> dict:
     for name in ("02-delivery.json", "03-artifacts.json"):
         record = read_json(routes.EVIDENCE / name)
         require(record["contract_hash"] == routes.contract()["contract_hash"], f"선행 계약 변경: {name}")
-    source = settings.CACHE / "grafana"
+    source = settings.CACHE / routes.SOURCE_DIR_NAME
     routes.PREPARATION.mkdir(parents=True, exist_ok=True)
     if not source.exists():
-        emit("고정 Grafana 전체 소스 취득")
-        stage = routes.PREPARATION / "grafana-checkout"
+        emit(f"고정 {routes.SOURCE_REPO} 전체 소스 취득")
+        stage = routes.PREPARATION / f"{routes.SOURCE_DIR_NAME}-checkout"
         stage.mkdir(exist_ok=True)
         if not (stage / ".git").exists():
             run_logged(["git", "init", "--quiet"], stage, routes.PREPARATION / "source-init.log")
-            run_logged(["git", "remote", "add", "origin", "https://github.com/grafana/grafana.git"], stage,
+            run_logged(["git", "remote", "add", "origin", routes.SOURCE_URL], stage,
                        routes.PREPARATION / "source-remote.log")
         run_logged(["git", "fetch", "--no-tags", "--depth=1", "origin", routes.SOURCE_COMMIT], stage,
                    routes.PREPARATION / "source-fetch.log", timeout=1800)
         run_logged(["git", "checkout", "--quiet", "--detach", routes.SOURCE_COMMIT], stage,
                    routes.PREPARATION / "source-checkout.log")
         stage.rename(source)
-    require(command(["git", "rev-parse", "--show-toplevel"], source).strip() == str(source), "독립 Grafana Git 복제본 필요")
-    require(command(["git", "rev-parse", "HEAD"], source).strip() == routes.SOURCE_COMMIT, "Grafana source commit 변경")
+    require(command(["git", "rev-parse", "--show-toplevel"], source).strip() == str(source), f"독립 {routes.SOURCE_REPO} Git 복제본 필요")
+    require(command(["git", "rev-parse", "HEAD"], source).strip() == routes.SOURCE_COMMIT, f"{routes.SOURCE_REPO} source commit 변경")
     inventory = tracked_manifest(source)
     evidence = read_json(routes.DATA / "evidence.json")
     for name, expected in evidence["source_manifest"].items():

@@ -38,8 +38,8 @@ def execution_settings(solver_model: str | None = None) -> dict:
             "grader_model": profile["grader"]["model"], "grader_reasoning_effort": profile["grader"]["reasoning_effort"],
             "seed": profile["seed"], "concurrency": profile["concurrency"], "limits": copy.deepcopy(profile["limits"]),
             "grader_timeout_seconds": profile["grader_timeout_seconds"],
-            # A grading packet carries the fixed evidence (~67-98 KB per question) plus each cited range; 384 KiB stays near 115K Astra tokens.
-            "batch_limits": {"bytes": 384 * 1024},
+            # A grading packet carries the fixed evidence plus each cited range; 768 KiB (~200K Astra tokens, <272K context) fits deep multi-crate Rust answers without compaction.
+            "batch_limits": {"bytes": 768 * 1024},
             **{key: copy.deepcopy(profile[key]) for key in ("native_output_policy", "tool_access", "index_mode")}}
 
 
@@ -56,5 +56,12 @@ def targets() -> list[dict]:
 
 
 def harness_identity() -> str:
-    paths = [*ROOT.glob("*.py"), *ROOT.glob("*.mjs"), *[p for p in (ROOT / "data").rglob("*") if p.is_file()]]
-    return digest({str(path.relative_to(ROOT)): file_digest(path) for path in sorted(set(paths))})
+    from . import route_contract as routes
+    paths = [
+        *ROOT.glob("*.py"),
+        *ROOT.glob("*.mjs"),
+        REPOSITORY / "benchmark/target_specs.py",
+        *[p for p in (ROOT / "data").rglob("*") if p.is_file()],
+        *[p for p in routes.DATA.rglob("*") if p.is_file()],
+    ]
+    return digest({str(path.relative_to(REPOSITORY)): file_digest(path) for path in sorted(set(paths))})

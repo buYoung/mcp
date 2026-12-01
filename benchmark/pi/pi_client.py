@@ -175,7 +175,7 @@ def capabilities(*, toolchain: dict | None = None) -> dict:
             probes[name] = {"args": args, "exit_code": result.returncode, "output": result.stdout + result.stderr}
         help_text = probes["help"]["output"]
         models = {tuple(line.split()[:2]) for line in probes["models"]["output"].splitlines()}
-        require({("openai-codex", "gpt-6.1-sol"), ("openai-codex", "gpt-6-astra"),
+        require({("openai-codex", "gpt-6.2-sol"), ("openai-codex", "gpt-6.2-astra"),
                  ("claude-bridge", "claude-opus-5-5")} <= models, "pinned pi 모델 목록 누락")
         require(probes["private_auth_reference"]["output"].strip() == "ready", "private pi auth reference 오류")
         require("--no-mcp" in probes["mcp_adapter_help"]["output"], "pi MCP option 누락")

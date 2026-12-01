@@ -1,0 +1,6 @@
+**/__pycache__/
+*.pyc
+.cache/
+runs/
+evidence/
+evidence-zed/

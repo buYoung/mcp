@@ -14,7 +14,7 @@ def executable() -> str:
 def capabilities() -> dict:
     binary = executable()
     version = command([binary, "--version"]).strip()
-    require(version == "codex-cli 0.164.0", "Codex pin mismatch")
+    require(version == "codex-cli 0.172.0", "Codex pin mismatch")
     help_text = command([binary, "exec", "--help"])
     flags = ("--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--json")
     require(all(flag in help_text for flag in flags), "Codex launch flags missing")
@@ -40,7 +40,8 @@ def launch(folder: Path, spec: dict, relay_settings: dict | None, *, server: dic
     args = [executable(), "exec", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--json",
             "-C", str(workspace), "-m", spec["model"], *codex_options(settings=spec, auxiliary_shell=bool(relay_settings)),
             "-c", "projects={" + canonical(str(workspace)) + '={trust_level="untrusted"}}',
-            "-c", "cloud.skills.enabled=false"]
+            "-c", "cloud.skills.enabled=false",
+            "-c", "skills.include_instructions=false"]
     if not shell:
         args += options({"config": {"default_permissions": PROFILE,
             f"permissions.{PROFILE}.filesystem": {":root": "deny", ":minimal": "read", str(workspace): "read"},

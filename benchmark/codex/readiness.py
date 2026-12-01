@@ -9,14 +9,18 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from ..target_specs import active_target
 from .core import ContractError, append_jsonl, digest, file_digest, read_json, require
 
-GO_FILE = "pkg/setting/setting.go"
-TS_FILE = "packages/grafana-data/src/utils/uuid.ts"
-GO_SYMBOL = "DefaultSQLExpressionCellLimit"
-TS_SYMBOL = "generateUUID"
+_READINESS = active_target()["readiness"]
+GO_FILE = _READINESS["primary_file"]
+TS_FILE = _READINESS["secondary_file"]
+GO_SYMBOL = _READINESS["primary_symbol"]
+TS_SYMBOL = _READINESS["secondary_symbol"]
+PROBE_QUERY = _READINESS["query"]
 POLICY = {"revision": 1, "poll_seconds": 1, "stable_observations": 2,
           "go": {"path": GO_FILE, "symbol": GO_SYMBOL}, "typescript": {"path": TS_FILE, "symbol": TS_SYMBOL},
+          "query": PROBE_QUERY,
           "session_strategy": {"codemap-search": "search starts auto indexing, then index analyze; forward solver initialize to clear delivery dedup",
               "codegraph": "forward initialize; native CODEGRAPH_EXPLORE_DEDUP off",
               "zvec-grep": "DELETE warm HTTP session; solver initializes fresh session on same server",
@@ -179,11 +183,11 @@ def probes(state: dict, *, preparation=False) -> list[tuple[str, dict]]:
         return [("search", {"query": GO_SYMBOL}), ("analyze", {"target": "index", "view": "summary"})] + (
             [("read", {"file_path": TS_FILE})] if preparation else [])
     if ident == "codegraph":
-        return [("codegraph_explore", {"query": "configuration settings", "projectPath": source})]
+        return [("codegraph_explore", {"query": PROBE_QUERY, "projectPath": source})]
     if ident == "zvec-grep":
-        return [("zvec_grep_search", {"query": "configuration settings", "root": source})]
+        return [("zvec_grep_search", {"query": PROBE_QUERY, "root": source})]
     if ident == "graphify":
-        return [("graph_stats", {})] + ([("query_graph", {"question": "configuration settings"})] if preparation else [])
+        return [("graph_stats", {})] + ([("query_graph", {"question": PROBE_QUERY})] if preparation else [])
     if ident == "codebase-memory-mcp":
         project = state["modes"]["native_readiness"]["project"]
         return [("index_status", {"project": project, "format": "json"}),

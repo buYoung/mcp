@@ -12,7 +12,7 @@ from . import pi_client, tool_artifacts
 from .core import require, write_json
 
 PROVIDER = "openai-codex"
-MODEL = "gpt-6-astra"
+MODEL = "gpt-6.2-astra"
 
 
 def observations(events: list[dict], *, complete: bool, evidence: str) -> dict:
@@ -39,7 +39,7 @@ def execute(folder: Path, prompt: str, *, settings: dict, output_schema: dict,
     from .runner import ExecutionStop, cleanup_solver
     require(not settings.get("preparation_only"), "route 준비 전용 계약에서는 grader 실행이 금지됩니다")
     require(settings.get("grader_backend") == "pi" and settings["grader_model"] == MODEL
-            and settings["grader_reasoning_effort"] == "high", "채점은 pi/openai-codex/gpt-6-astra/high로 고정합니다")
+            and settings["grader_reasoning_effort"] == "high", "채점은 pi/openai-codex/gpt-6.2-astra/high로 고정합니다")
     require(usage_drain_seconds == 0 and isinstance(output_schema, dict), "채점 schema와 zero drain이 필요합니다")
     folder = folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)

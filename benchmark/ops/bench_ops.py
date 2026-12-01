@@ -39,8 +39,13 @@ from pathlib import Path
 ROOT = Path('/Volumes/Samsung_990_PRO')
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / 'benchmark/results'
-POINTERS = {'gpt-6.1-sol': '07-readiness.json', 'claude-opus-5-5': '07-readiness-claude-opus-5-5.json'}
-MODELS = [model for model in POINTERS if model in (os.environ.get('BENCH_MODELS') or ' '.join(POINTERS)).split()]
+CLIENT_POINTERS = {
+    'pi': {'gpt-6.2-sol': '07-readiness.json', 'claude-opus-5-5': '07-readiness-claude-opus-5-5.json'},
+    'codex': {'gpt-6.2-sol': '07-readiness.json'},
+    'claude': {'claude-opus-5-5': '07-readiness.json'},
+}
+POINTERS = {'gpt-6.2-sol': '07-readiness.json', 'claude-opus-5-5': '07-readiness-claude-opus-5-5.json'}
+TARGET_EVIDENCE = {'grafana': ('evidence', 'Grafana v6'), 'zed': ('evidence-zed', 'Zed v1')}
 SUBJECT = 'codemap-search'
 BASELINE = 'rg'
 CITE = re.compile(r'([A-Za-z0-9_.@\-]+(?:/[A-Za-z0-9_.@\-]+)+\.[A-Za-z0-9]+):(\d+)(?:-(\d+))?')
@@ -65,9 +70,27 @@ def stop(message, code=1):
 
 def harness():
     client = os.environ.get('BENCH_CLIENT')
-    if client not in ('pi', 'codex'):
-        stop('set BENCH_CLIENT to pi or codex')
+    if client not in ('pi', 'codex', 'claude'):
+        stop('set BENCH_CLIENT to pi, codex, or claude')
     return REPO / 'benchmark' / client
+
+
+def active_pointers():
+    client = os.environ.get('BENCH_CLIENT')
+    return CLIENT_POINTERS.get(client, POINTERS)
+
+
+def active_models():
+    pointers = active_pointers()
+    selected = (os.environ.get('BENCH_MODELS') or ' '.join(pointers)).split()
+    return [model for model in pointers if model in selected]
+
+
+def active_target():
+    target = os.environ.get('BENCH_TARGET', 'grafana').strip() or 'grafana'
+    if target not in TARGET_EVIDENCE:
+        stop(f'unsupported BENCH_TARGET: {target!r} (expected: {", ".join(sorted(TARGET_EVIDENCE))})')
+    return TARGET_EVIDENCE[target]
 
 
 def cache_path(name):
@@ -128,7 +151,11 @@ def pin(tag, commit):
 
 
 def plan_record(cache, model):
-    pointer = harness() / 'evidence' / POINTERS[model]
+    evidence_dir, _ = active_target()
+    pointers = active_pointers()
+    if model not in pointers:
+        stop(f'{model}: not supported by client {os.environ.get("BENCH_CLIENT")}')
+    pointer = harness() / evidence_dir / pointers[model]
     if not pointer.exists():
         stop(f'{model}: no readiness pointer at {pointer} (prepare this cache with this harness first)')
     record = json.loads(pointer.read_text())
@@ -142,7 +169,8 @@ def plan_record(cache, model):
 
 def inputs(cache, tag, arms, modes, check, full=False, pattern=None):
     out = cache / 'operator-input'
-    for model in MODELS:
+    _, target_label = active_target()
+    for model in active_models():
         record, readiness = plan_record(cache, model)
         planned = record['planned_runs']
         chosen = sorted({row['arm'] for row in planned}) if arms == ['all'] else arms
@@ -155,7 +183,7 @@ def inputs(cache, tag, arms, modes, check, full=False, pattern=None):
             stop(f'{model}: no slots for some arm or mode: {counts}, modes {modes}')
         approval = {'plan_id': record['plan_id'], 'readiness': str(readiness), 'readiness_sha256': sha256(readiness),
                     'solver_model': model,
-                    'actor': f"operator (user-approved Grafana v6 run '{tag}': arms {','.join(chosen)}; modes "
+                    'actor': f"operator (user-approved {target_label} run '{tag}': arms {','.join(chosen)}; modes "
                              f"{','.join(modes)}; exactly {len(slots)} solver runs for {model})",
                     'confirmed': True, 'scope': {'kind': 'smoke', 'slot_ids': slots}}
         if full:
@@ -213,15 +241,15 @@ def known_evidence(slot_id, flag):
     if text == '10초' and slot_id.startswith('alertmanager-config-autosync-') \
             and any(word in context for word in ('timeout', '타임아웃', '제한')) \
             and any(word in context for word in ('fetch', '프록시', 'proxy', 'Proxy', '가져오', '가져옵', '조회', 'ExtraConfig')):
-        return FETCH
+        return FETCH + SUFFIX
     if text == '30초' and slot_id.startswith('alertmanager-config-autosync-') and (
             any(word in context for word in ('polling', '폴링'))
             or '간격' in context and any(word in context for word in ('Config/default', '화면'))):
-        return POLL
+        return POLL + SUFFIX
     if text == '60초' and slot_id.startswith('alertmanager-config-autosync-') and 'PollInterval' in context:
-        return AMPOLL
+        return AMPOLL + SUFFIX
     if text == '30초' and slot_id.startswith('git-sync-job-dispatch-') and 'timeout' in context and 'Jobs' in context:
-        return JOBS
+        return JOBS + SUFFIX
     return None
 
 
@@ -238,10 +266,10 @@ def review(cache, campaign, tag):
             reason = known_evidence(slot['id'], flag)
             if reason is None:
                 stop(f"{slot['id']}: flag {flag['id']} {flag['rules']} [{flag['text']}] needs a person: {flag['context'][:200]!r}", 3)
-            decisions.append({'flag_id': flag['id'], 'decision': 'legitimate_source_identifier', 'evidence': reason + SUFFIX})
+            decisions.append({'flag_id': flag['id'], 'decision': 'legitimate_source_identifier', 'evidence': reason})
         approvals.append((f"review-{tag}-{slot['model']}-{slot['id']}-r{draft['revision']}.json", {
             'run_root': str(folder), 'slot_id': slot['id'], 'approval': {
-                'reviewer': 'operator (bench_ops.py review: known Grafana code values)', 'revision': draft['revision'],
+                'reviewer': 'operator (bench_ops.py review: known source code values)', 'revision': draft['revision'],
                 'raw_sha256': draft['raw_sha256'], 'draft_sha256': draft['draft_sha256'], 'decisions': decisions}}))
     for name, approval in approvals:
         path = cache / 'operator-input' / name
@@ -312,10 +340,13 @@ def report(cache, label, folders, by_mode=False):
             out['uncached'] += total - cached
             out['calls'] += (slot.get('exploration_attempts') or {}).get('total') or 0
             # Calls to the agent's own basic tools (key kept as 'shell'): the pi harness records read_tool_calls
-            # (bash_calls before 2026-11-15), the CLI harness counts command_execution rows.
+            # (bash_calls before 2026-11-15), the CLI harnesses count command_execution or Claude Bash/Read/Glob/Grep.
             basic = slot.get('read_tool_calls') if slot.get('read_tool_calls') is not None else slot.get('bash_calls')
             out['shell'] += basic if basic is not None else sum(
-                count for tool, count in (slot.get('tool_call_counts') or {}).items() if tool.endswith(':command_execution'))
+                count for tool, count in (slot.get('tool_call_counts') or {}).items()
+                if tool.endswith(':command_execution') or tool in {
+                    'auxiliary:Bash', 'auxiliary:Read', 'auxiliary:Glob', 'auxiliary:Grep',
+                    'native:Bash', 'native:Read', 'native:Glob', 'native:Grep'})
             answer = Path(slot['folder']) / 'answer.txt'
             cited = {m.group(1) for m in CITE.finditer(answer.read_text())} if answer.exists() else set()
             out['citing_test_or_generated'] += any(TEST.match(p) or GENERATED.match(p) for p in cited)
@@ -398,7 +429,7 @@ def main(argv):
                by_mode='--by-mode' in options)
     elif command == 'report' and (len(args) == 2 or len(args) == 3 and args[2] == '--by-mode'):
         cache, tag = cache_path(args[0]), check_tag(args[1])
-        folders = [folder for model in MODELS if (cache / 'operator-input' / f'run-{tag}-{model}.json').exists()
+        folders = [folder for model in active_models() if (cache / 'operator-input' / f'run-{tag}-{model}.json').exists()
                    for folder in find_campaigns(cache, tag, model)]
         if not folders:
             stop(f'no campaign for tag {tag} in {cache.name}')

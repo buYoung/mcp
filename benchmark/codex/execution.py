@@ -32,7 +32,7 @@ def catalog() -> dict:
 
 
 def prepare_plan(profile: str, selected: list[str], emit=print, *, solver_model: str | None = None) -> dict:
-    require(profile == routes.PROFILE, "지원하는 벤치마크는 grafana-routes뿐입니다")
+    require(profile == routes.PROFILE, f"지원하는 벤치마크는 {routes.PROFILE}뿐입니다")
     require(len(selected) == len(set(selected)) == len(routes.ARM_IDS) and set(selected) == set(routes.ARM_IDS),
             "고정된 비교군을 모두 준비합니다")
     return route_prepare.prepare_all(emit, solver_model=solver_model)
@@ -80,7 +80,7 @@ def authorize_run(prepared: dict, readiness: Path, approval: dict) -> tuple[Path
                 "condition_sha256": digest(route_prepare.plan_condition(prepared)), "authorization": authorization,
                 "prepared": copy.deepcopy(prepared), "models": copy.deepcopy(prepared["models"]), "run_specs": specs,
                 "run_spec_sha256": {arm: digest(spec) for arm, spec in specs.items()},
-                "concurrency": 4, "grader_timeout_seconds": routes.load_profile()["grader_timeout_seconds"], "packet_bytes_limit": 384 * 1024}
+                "concurrency": 4, "grader_timeout_seconds": routes.load_profile()["grader_timeout_seconds"], "packet_bytes_limit": 768 * 1024}
     durable_json(root / "manifest.json", manifest, exclusive=True)
     rows = []
     for rank, slot in enumerate(prepared["planned_runs"]):
@@ -410,7 +410,7 @@ def grade_packet(root: Path, manifest: dict, initial: dict, coordinator: LedgerC
             "artifact": str(folder / "grader-result.json"), "sha256": file_digest(folder / "grader-result.json")}})
         require(not cancel_event.is_set(), "grader cancelled")
         require(result.get("status") == "completed" and result.get("conditions_valid") is True
-                and result.get("model") == "gpt-6-astra" and result.get("backend") == "pi"
+                and result.get("model") == "gpt-6.2-astra" and result.get("backend") == "pi"
                 and result.get("provider") == "openai-codex",
                 f"pi/Astra 실행 조건/모델 불일치 또는 미완료: {result.get('status')}; {result.get('condition_errors', [])}")
         from .campaign_store import durable_bytes
@@ -652,7 +652,7 @@ import {{ interactive }} from {json.dumps((settings.ROOT / 'start.mjs').as_uri()
 let text = ''; for await (const chunk of process.stdin) text += chunk;
 const inputs = JSON.parse(text), calls = [], messages = [], menus = [];
 const prompts = {{
-  select: async (options) => {{ menus.push(options); return menus.length === 1 ? 'grafana-routes' : inputs.plan.spec.model; }},
+  select: async (options) => {{ menus.push(options); return menus.length === 1 ? {json.dumps(routes.PROFILE)} : inputs.plan.spec.model; }},
   confirm: async (options) => {{ menus.push(options); if (options.default !== false) throw Error('unsafe confirmation default'); return false; }},
 }};
 await interactive({{ prompts, output: {{info: (text) => messages.push(text)}}, call: async (action, request) => {{

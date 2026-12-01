@@ -301,7 +301,7 @@ def execute_model(folder: Path, prompt: str, relay_settings: dict | None = None,
                   usage_drain_seconds: float = 0, *, settings: dict | None = None, cancel_event=None,
                   codex_version: str | None = None, agent_version: str | None = None, prepared_session=None) -> dict:
     spec = settings or default_settings()
-    require(spec["grader_model"] == "gpt-6-astra" and spec["grader_reasoning_effort"] == "high", "채점은 Astra/high로 고정합니다")
+    require(spec["grader_model"] == "gpt-6.2-astra" and spec["grader_reasoning_effort"] == "high", "채점은 Astra/high로 고정합니다")
     if grading:
         from .pi_grader import execute
         require(relay_settings is None and prepared_session is None, "pi 채점에는 도구/제품 세션을 연결하지 않습니다")

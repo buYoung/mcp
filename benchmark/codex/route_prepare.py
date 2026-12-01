@@ -307,7 +307,7 @@ def prepare_all(emit=print, *, solver_model: str | None = None, arms: tuple[str,
     settings.require_neutral_cache()
     # Product arms get the default shell only on Codex in this revision; Claude Code product arms have no Bash yet.
     require(all(s["backend"] == "codex" for s in solvers),
-            "이 개정은 Codex 풀이(gpt-6.1-sol)만 준비합니다. Claude Code 제품 비교군에는 보조 셸이 아직 없습니다")
+            "이 개정은 Codex 풀이(gpt-6.2-sol)만 준비합니다. Claude Code 풀이는 benchmark/claude를 사용하세요")
     if any(s["backend"] == "claude_code" for s in solvers):
         from .claude_client import capabilities, require_operator_auth
         require_operator_auth()
@@ -345,7 +345,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Grafana 비교 계획의 준비 전용 게이트; 실제 모델 실행 없음")
     parser.add_argument("action", choices=["prepare", "finalize", "verify"], nargs="?", default="prepare")
     parser.add_argument("--solver-model", choices=["all", *[item["model"] for item in routes.load_profile()["solver_choices"]]],
-                        help="풀이 모델; 생략하면 gpt-6.1-sol, 채점은 항상 gpt-6-astra")
+                        help="풀이 모델; 생략하면 gpt-6.2-sol, 채점은 항상 gpt-6.2-astra")
     parser.add_argument("--arms", type=lambda value: tuple(value.split(",")), default=routes.ARM_IDS,
                         help="prepare할 비교군(쉼표로 구분, rg 포함); 생략하면 고정 비교군 전부")
     args = parser.parse_args()
