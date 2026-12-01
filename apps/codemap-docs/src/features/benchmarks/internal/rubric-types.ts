@@ -1,17 +1,25 @@
 export type RubricTermId = "core" | "extended";
 
+export type RubricRepo = "grafana" | "zed";
+
 export type RubricQuestionId =
     | "git-sync-job-dispatch"
     | "alertmanager-config-autosync"
-    | "scope-annotation-filter";
+    | "scope-annotation-filter"
+    | "agent-sandbox-isolation"
+    | "branch-diff-and-gutter-base"
+    | "lsp-call-hierarchy";
 
 export const RUBRIC_QUESTION_IDS: readonly RubricQuestionId[] = [
     "git-sync-job-dispatch",
     "alertmanager-config-autosync",
     "scope-annotation-filter",
+    "agent-sandbox-isolation",
+    "branch-diff-and-gutter-base",
+    "lsp-call-hierarchy",
 ];
 
-export type RubricLang = "TS" | "Go" | "TS ↔ Go";
+export type RubricLang = "TS" | "Go" | "TS ↔ Go" | "Rust";
 
 export interface InlineSegment {
     text: string;
@@ -26,6 +34,7 @@ export interface RubricFactItem {
 
 export interface RubricQuestion {
     id: RubricQuestionId;
+    repo: RubricRepo;
     tabLabel: string;
     singleTitle: string;
     items: RubricFactItem[];
@@ -41,7 +50,7 @@ export interface RubricEntry {
     criteria: string;
     tablistLabel: string;
     sideEffectLabel: string;
-    questions: [RubricQuestion, RubricQuestion, RubricQuestion];
+    questions: RubricQuestion[];
     closeLabel: string;
 }
 

@@ -1,111 +1,142 @@
 ---
 import "./benchmark-rubric.css";
-import { getRubricEntries } from "./rubric-data";
+import { SegmentedControl } from "@shared/ui";
+import { getRubricEntries, type RubricRepo } from "./rubric-data";
 import { splitInlineCode } from "./rubric-types";
 
 interface Props {
     locale: "en" | "ko";
+    repos?: RubricRepo[];
 }
 
-const { locale } = Astro.props;
-const entries = Object.values(getRubricEntries(locale));
+const { locale, repos = ["grafana"] } = Astro.props;
+const entries = Object.values(getRubricEntries(locale, repos));
 ---
 
 <codemap-bench-rubric class="not-content">
     {
-        entries.map((entry) => (
-            <div
-                id={entry.popoverId}
-                class="bench-rubric-popover not-content"
-                popover="auto"
-                role="region"
-                aria-labelledby={entry.titleId}
-                data-rubric-popover={entry.id}
-                data-rubric-scope="all"
-            >
-                <div class="bench-rubric-popover-hdr">
-                    <p
-                        id={entry.titleId}
-                        class="bench-rubric-popover-title"
-                        data-default-title={entry.title}
-                    >
-                        {entry.title}
-                    </p>
-                    <button
-                        type="button"
-                        class="bench-rubric-popover-close"
-                        popovertarget={entry.popoverId}
-                        popovertargetaction="hide"
-                        aria-label={entry.closeLabel}
-                    >
-                        ×
-                    </button>
-                </div>
-                <div class="bench-rubric-popover-body">
-                    <p class="bench-rubric-criteria">
-                        {splitInlineCode(entry.criteria).map((seg) =>
-                            seg.code ? <code>{seg.text}</code> : seg.text,
-                        )}
-                    </p>
-                    <div class="bench-rubric-tablist" role="tablist" aria-label={entry.tablistLabel}>
-                        {entry.questions.map((question, idx) => (
+        entries.map((entry) => {
+            const presentRepos = new Set(entry.questions.map((q) => q.repo));
+            const availableRepos = repos.filter(
+                (repo, idx) => repos.indexOf(repo) === idx && presentRepos.has(repo),
+            );
+            const initialRepo = availableRepos[0];
+            const initialQuestionId =
+                entry.questions.find((q) => q.repo === initialRepo)?.id ?? entry.questions[0]?.id;
+
+            return (
+                <div
+                    id={entry.popoverId}
+                    class="bench-rubric-popover not-content"
+                    popover="auto"
+                    role="region"
+                    aria-labelledby={entry.titleId}
+                    data-rubric-popover={entry.id}
+                    data-rubric-scope="all"
+                >
+                    <div class="bench-rubric-popover-hdr">
+                        <p
+                            id={entry.titleId}
+                            class="bench-rubric-popover-title"
+                            data-default-title={entry.title}
+                        >
+                            {entry.title}
+                        </p>
+                        <div class="bench-rubric-popover-actions">
+                            {availableRepos.length > 1 && (
+                                <div class="bench-rubric-repo-switch">
+                                    <SegmentedControl
+                                        mode="button"
+                                        dataAttr="data-rubric-repo-btn"
+                                        ariaLabel={locale === "ko" ? "대상 저장소" : "Target repository"}
+                                        options={availableRepos.map((repo, idx) => ({
+                                            value: repo,
+                                            label: repo === "grafana" ? "Grafana" : "Zed",
+                                            selected: idx === 0,
+                                        }))}
+                                    />
+                                </div>
+                            )}
                             <button
                                 type="button"
-                                id={`${entry.popoverId}-tab-${question.id}`}
-                                class="bench-rubric-tab"
-                                role="tab"
-                                aria-selected={idx === 0 ? "true" : "false"}
-                                aria-controls={`${entry.popoverId}-panel-${question.id}`}
-                                tabindex={idx === 0 ? 0 : -1}
-                                data-rubric-tab={question.id}
-                                title={question.id}
+                                class="bench-rubric-popover-close"
+                                popovertarget={entry.popoverId}
+                                popovertargetaction="hide"
+                                aria-label={entry.closeLabel}
                             >
-                                {question.tabLabel}
+                                ×
                             </button>
+                        </div>
+                    </div>
+                    <div class="bench-rubric-popover-body">
+                        <p class="bench-rubric-criteria">
+                            {splitInlineCode(entry.criteria).map((seg) =>
+                                seg.code ? <code>{seg.text}</code> : seg.text,
+                            )}
+                        </p>
+                        <div class="bench-rubric-tablist" role="tablist" aria-label={entry.tablistLabel}>
+                            {entry.questions.map((question) => {
+                                const isSelected = question.id === initialQuestionId;
+                                return (
+                                    <button
+                                        type="button"
+                                        id={`${entry.popoverId}-tab-${question.id}`}
+                                        class="bench-rubric-tab"
+                                        role="tab"
+                                        aria-selected={isSelected ? "true" : "false"}
+                                        tabindex={isSelected ? 0 : -1}
+                                        data-rubric-tab={question.id}
+                                        data-rubric-tab-repo={question.repo}
+                                        hidden={availableRepos.length > 1 && question.repo !== initialRepo}
+                                    >
+                                        {question.tabLabel}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        {entry.questions.map((question) => (
+                            <div
+                                id={`${entry.popoverId}-panel-${question.id}`}
+                                class="bench-rubric-panel"
+                                role="tabpanel"
+                                aria-labelledby={`${entry.popoverId}-tab-${question.id}`}
+                                data-rubric-panel={question.id}
+                                data-single-title={question.singleTitle}
+                                hidden={question.id !== initialQuestionId}
+                            >
+                                <ol class="bench-rubric-ol">
+                                    {question.items.map((item) => (
+                                        <li>
+                                            <span
+                                                class="bench-rubric-lang-tag"
+                                                data-lang={
+                                                    item.lang === "TS ↔ Go"
+                                                        ? "ts-go"
+                                                        : item.lang.toLowerCase()
+                                                }
+                                            >
+                                                {item.lang}
+                                            </span>{" "}
+                                            {splitInlineCode(item.text).map((seg) =>
+                                                seg.code ? <code>{seg.text}</code> : seg.text,
+                                            )}
+                                            {item.hasSideEffect && (
+                                                <>
+                                                    {" "}
+                                                    <span class="bench-rubric-se-tag">
+                                                        {entry.sideEffectLabel}
+                                                    </span>
+                                                </>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ol>
+                            </div>
                         ))}
                     </div>
-                    {entry.questions.map((question, idx) => (
-                        <div
-                            id={`${entry.popoverId}-panel-${question.id}`}
-                            class="bench-rubric-panel"
-                            role="tabpanel"
-                            aria-labelledby={`${entry.popoverId}-tab-${question.id}`}
-                            data-rubric-panel={question.id}
-                            data-single-title={question.singleTitle}
-                            hidden={idx !== 0}
-                        >
-                            <ol class="bench-rubric-ol">
-                                {question.items.map((item) => (
-                                    <li>
-                                        <span
-                                            class="bench-rubric-lang-tag"
-                                            data-lang={
-                                                item.lang === "TS ↔ Go"
-                                                    ? "ts-go"
-                                                    : item.lang.toLowerCase()
-                                            }
-                                        >
-                                            {item.lang}
-                                        </span>{" "}
-                                        {splitInlineCode(item.text).map((seg) =>
-                                            seg.code ? <code>{seg.text}</code> : seg.text,
-                                        )}
-                                        {item.hasSideEffect && (
-                                            <>
-                                                {" "}
-                                                <span class="bench-rubric-se-tag">
-                                                    {entry.sideEffectLabel}
-                                                </span>
-                                            </>
-                                        )}
-                                    </li>
-                                ))}
-                            </ol>
-                        </div>
-                    ))}
                 </div>
-            </div>
-        ))
+            );
+        })
     }
 </codemap-bench-rubric>
 

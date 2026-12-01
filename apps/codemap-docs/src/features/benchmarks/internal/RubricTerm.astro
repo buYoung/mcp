@@ -1,17 +1,18 @@
 ---
 import "./benchmark-rubric.css";
-import { getRubricEntries, type RubricTermId } from "./rubric-data";
+import { getRubricEntries, type RubricRepo, type RubricTermId } from "./rubric-data";
 
 interface Props {
     term: RubricTermId;
     locale?: "en" | "ko";
+    repo?: RubricRepo;
     label?: string;
     variant?: "chip" | "inline";
     class?: string;
 }
 
-const { term, locale = "en", label, variant = "inline", class: className } = Astro.props;
-const entry = getRubricEntries(locale)[term];
+const { term, locale = "en", repo, label, variant = "inline", class: className } = Astro.props;
+const entry = getRubricEntries(locale, repo ? [repo] : ["grafana"])[term];
 const text = label ?? (variant === "chip" ? entry.chipLabel : entry.label);
 ---
 
@@ -19,6 +20,7 @@ const text = label ?? (variant === "chip" ? entry.chipLabel : entry.label);
     type="button"
     class:list={["bench-rubric-trigger", `bench-rubric-trigger--${variant}`, className]}
     data-rubric-trigger={term}
+    data-rubric-repo={repo}
     popovertarget={entry.popoverId}
     aria-controls={entry.popoverId}
     aria-expanded="false"

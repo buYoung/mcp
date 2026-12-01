@@ -1,4 +1,12 @@
+import { buildLinePath, computePlotY } from "./chart-math";
 import type { BenchmarkPayload } from "./types";
+
+function chooseTokenScale(maxTokVal: number): { ceil: number; ticks: number[] } {
+    if (maxTokVal <= 1500) return { ceil: 1500, ticks: [0, 500, 1000, 1500] };
+    if (maxTokVal <= 2000) return { ceil: 2000, ticks: [0, 500, 1000, 1500, 2000] };
+    if (maxTokVal <= 2500) return { ceil: 2500, ticks: [0, 500, 1000, 1500, 2000, 2500] };
+    return { ceil: 3500, ticks: [0, 1000, 2000, 3000, 3500] };
+}
 
 class CodemapLineChart extends HTMLElement {
     #abort: AbortController | null = null;
@@ -107,27 +115,22 @@ class CodemapLineChart extends HTMLElement {
 
     #syncVisibility(data: BenchmarkPayload): void {
         const visible = data.series.filter((s) => !this.#hiddenSeries.has(s.id));
-        const maxTokVal = Math.max(...visible.flatMap((s) => s.tok), 500);
-        const tokCeil = maxTokVal <= 1500 ? 1500 : maxTokVal <= 2000 ? 2000 : 3500;
-        const tokTicks =
-            tokCeil === 1500
-                ? [0, 500, 1000, 1500]
-                : tokCeil === 2000
-                  ? [0, 500, 1000, 1500, 2000]
-                  : [0, 1000, 2000, 3000, 3500];
+        const tokValues = visible.flatMap((s) => s.tok).filter((v): v is number => v !== null);
+        const maxTokVal = Math.max(...tokValues, 500);
+        const { ceil: tokCeil, ticks: tokTicks } = chooseTokenScale(maxTokVal);
 
         const tokGrid = this.querySelector<SVGGElement>('[data-grid-group="tok"]');
         if (tokGrid) {
             const svgNS = "http://www.w3.org/2000/svg";
             tokGrid.replaceChildren();
             tokTicks.forEach((t, idx) => {
-                const y = data.padTop + data.plotH - (t / tokCeil) * data.plotH;
+                const y = computePlotY(t, 0, tokCeil, data.padTop, data.plotH);
                 const g = document.createElementNS(svgNS, "g");
                 const line = document.createElementNS(svgNS, "line");
                 line.setAttribute("class", idx === 0 ? "axis-line" : "grid-line");
                 line.setAttribute("x1", String(data.padLeft));
                 line.setAttribute("y1", y.toFixed(1));
-                line.setAttribute("x2", String(data.svgW - 32));
+                line.setAttribute("x2", String(data.svgW - data.padRight));
                 line.setAttribute("y2", y.toFixed(1));
                 const txt = document.createElementNS(svgNS, "text");
                 txt.setAttribute("class", "axis-label");
@@ -149,16 +152,20 @@ class CodemapLineChart extends HTMLElement {
                 const isHidden = this.#hiddenSeries.has(s.id);
                 g.toggleAttribute("hidden", isHidden);
                 if (!isHidden && panelName === "tok") {
-                    const poly = g.querySelector<SVGPolylineElement>("polyline");
-                    const circles = g.querySelectorAll<SVGCircleElement>("circle");
-                    const pts = s.tok
-                        .map((v, i) => {
-                            const y = data.padTop + data.plotH - (v / tokCeil) * data.plotH;
-                            circles[i]?.setAttribute("cy", y.toFixed(1));
-                            return `${data.xCoords[i].toFixed(1)},${y.toFixed(1)}`;
-                        })
-                        .join(" ");
-                    poly?.setAttribute("points", pts);
+                    const path = g.querySelector<SVGPathElement>("path.series-line");
+                    const pathD = buildLinePath(s.tok, data.xCoords, 0, tokCeil, data.padTop, data.plotH);
+                    if (path) {
+                        path.setAttribute("d", pathD);
+                    }
+                    const circles = g.querySelectorAll<SVGCircleElement>("circle.series-point");
+                    for (const circle of circles) {
+                        const ei = Number(circle.dataset.envIdx ?? "-1");
+                        const val = s.tok[ei];
+                        if (val !== null && val !== undefined) {
+                            const y = computePlotY(val, 0, tokCeil, data.padTop, data.plotH);
+                            circle.setAttribute("cy", y.toFixed(1));
+                        }
+                    }
                 }
             }
         }
@@ -186,8 +193,16 @@ class CodemapLineChart extends HTMLElement {
         }
 
         const visible = data.series
-            .filter((s) => !this.#hiddenSeries.has(s.id))
-            .sort((a, b) => (panelName === "acc" ? b.acc[idx] - a.acc[idx] : a.tok[idx] - b.tok[idx]));
+            .filter((s) => {
+                if (this.#hiddenSeries.has(s.id)) return false;
+                const val = panelName === "acc" ? s.acc[idx] : s.tok[idx];
+                return val !== null && val !== undefined;
+            })
+            .sort((a, b) => {
+                const av = (panelName === "acc" ? a.acc[idx] : a.tok[idx]) as number;
+                const bv = (panelName === "acc" ? b.acc[idx] : b.tok[idx]) as number;
+                return panelName === "acc" ? bv - av : av - bv;
+            });
 
         tip.replaceChildren();
         const heading = document.createElement("div");
@@ -195,25 +210,40 @@ class CodemapLineChart extends HTMLElement {
         heading.textContent = data.envs[idx];
         tip.append(heading);
 
-        for (const s of visible) {
-            const row = document.createElement("div");
-            row.className = s.primary ? "bench-tip-row is-primary" : "bench-tip-row";
-            const dot = document.createElement("span");
-            dot.className = "bench-tip-dot";
-            dot.style.background = s.color;
-            const name = document.createElement("span");
-            name.className = "bench-tip-name";
-            name.textContent = s.label;
-            const val = document.createElement("span");
-            val.className = "bench-tip-val";
-            val.textContent = panelName === "acc" ? s.accDetail[idx] : s.tokDetail[idx];
-            row.append(dot, name, val);
-            tip.append(row);
+        if (visible.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "bench-tip-row";
+            empty.textContent = "—";
+            tip.append(empty);
+        } else {
+            for (const s of visible) {
+                const row = document.createElement("div");
+                row.className = s.primary ? "bench-tip-row is-primary" : "bench-tip-row";
+                const dot = document.createElement("span");
+                dot.className = "bench-tip-dot";
+                if (s.marker === "hollow") {
+                    dot.classList.add("is-hollow");
+                    dot.style.borderColor = s.color;
+                } else {
+                    dot.style.background = s.color;
+                }
+                const name = document.createElement("span");
+                name.className = "bench-tip-name";
+                name.textContent = s.label;
+                const val = document.createElement("span");
+                val.className = "bench-tip-val";
+                val.textContent = (panelName === "acc" ? s.accDetail[idx] : s.tokDetail[idx]) ?? "";
+                row.append(dot, name, val);
+                tip.append(row);
+            }
         }
 
-        tip.classList.toggle("align-right", idx === 2);
-        tip.classList.toggle("align-center", idx === 1);
-        tip.classList.toggle("align-left", idx === 0);
+        const count = data.envs.length;
+        const alignLeft = idx < count / 3;
+        const alignRight = idx >= (count * 2) / 3;
+        tip.classList.toggle("align-right", alignRight);
+        tip.classList.toggle("align-center", !alignLeft && !alignRight);
+        tip.classList.toggle("align-left", alignLeft);
         tip.hidden = false;
     }
 

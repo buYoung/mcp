@@ -101,6 +101,10 @@
     font-weight: 500;
 }
 
+.bench-chart-svg .env-label.is-compact {
+    font-size: 9.5px;
+}
+
 .bench-chart-svg .hover-guide {
     stroke: var(--cm-border-strong);
     stroke-width: 1;
@@ -134,9 +138,20 @@
     stroke-width: 1.5;
 }
 
+.bench-chart-svg .series-point.is-hollow {
+    fill: var(--cm-bg-surface);
+    stroke: var(--series-color);
+    stroke-width: 2;
+}
+
 .bench-chart-svg .series-point.is-active {
     stroke: var(--cm-fg);
     stroke-width: 2;
+}
+
+.bench-chart-svg .series-point.is-hollow.is-active {
+    stroke: var(--cm-fg);
+    stroke-width: 2.25;
 }
 
 .env-hit-grid {
@@ -217,6 +232,12 @@
     inline-size: 0.5rem;
     block-size: 0.5rem;
     border-radius: 50%;
+}
+
+.bench-tip-dot.is-hollow {
+    box-sizing: border-box;
+    border: 1.5px solid;
+    background: var(--cm-bg-canvas);
 }
 
 .bench-tip-name {

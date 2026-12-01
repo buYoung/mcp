@@ -1,3 +1,7 @@
+export type BenchmarkVersion = "v1-2-0" | "v1-0-0";
+
+export type BenchmarkRepo = "grafana" | "zed";
+
 export interface BenchmarkSeries {
     id: string;
     label: string;
@@ -5,10 +9,11 @@ export interface BenchmarkSeries {
     dash: string;
     width: number;
     primary: boolean;
-    acc: number[];
-    accDetail: string[];
-    tok: number[];
-    tokDetail: string[];
+    marker?: "solid" | "hollow";
+    acc: Array<number | null>;
+    accDetail: Array<string | null>;
+    tok: Array<number | null>;
+    tokDetail: Array<string | null>;
 }
 
 export interface BenchmarkPayload {
@@ -18,5 +23,6 @@ export interface BenchmarkPayload {
     padTop: number;
     plotH: number;
     padLeft: number;
+    padRight: number;
     svgW: number;
 }

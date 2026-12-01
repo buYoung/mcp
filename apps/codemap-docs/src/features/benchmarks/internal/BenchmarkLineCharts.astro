@@ -4,13 +4,17 @@ import { Button } from "@shared/ui";
 import BenchmarkRubricPopover from "./BenchmarkRubricPopover.astro";
 import ChartPanel from "./ChartPanel.astro";
 import { getBenchmarkChartModel } from "./series-data";
+import type { BenchmarkRepo, BenchmarkVersion } from "./types";
 
 interface Props {
     locale: "en" | "ko";
+    version?: BenchmarkVersion;
+    repo?: BenchmarkRepo;
+    includePopover?: boolean;
 }
 
-const { locale } = Astro.props;
-const model = getBenchmarkChartModel(locale);
+const { locale, version = "v1-2-0", repo = "grafana", includePopover = true } = Astro.props;
+const model = getBenchmarkChartModel(locale, version, repo);
 ---
 
 <codemap-line-chart class="bench-line-widget not-content" data-chart={JSON.stringify(model.payload)}>
@@ -35,7 +39,18 @@ const model = getBenchmarkChartModel(locale);
                             stroke-width={s.width}
                             stroke-dasharray={s.dash || undefined}
                         />
-                        <circle cx="11" cy="5" r="2.8" fill={s.color} />
+                        {s.marker === "hollow" ? (
+                            <circle
+                                cx="11"
+                                cy="5"
+                                r="2.8"
+                                fill="var(--cm-bg-surface)"
+                                stroke={s.color}
+                                stroke-width="1.8"
+                            />
+                        ) : (
+                            <circle cx="11" cy="5" r="2.8" fill={s.color} />
+                        )}
                     </svg>
                     <span>{s.label}</span>
                 </Button>
@@ -47,30 +62,46 @@ const model = getBenchmarkChartModel(locale);
         <ChartPanel
             panelId="acc"
             locale={locale}
+            repo={repo}
             showRubricTerms
             title={model.titleAcc}
             ticks={model.accTicks}
-            minV={70}
-            maxV={95}
+            minV={model.accMin}
+            maxV={model.accMax}
             envs={model.envs}
+            envLines={model.envLines}
             xCoords={model.xCoords}
+            svgW={model.svgW}
+            svgH={model.svgH}
+            padLeft={model.padLeft}
+            padRight={model.padRight}
+            padTop={model.padTop}
+            padBottom={model.padBottom}
             series={model.series}
         />
         <ChartPanel
             panelId="tok"
             locale={locale}
+            repo={repo}
             title={model.titleTok}
             ticks={model.tokTicks}
             minV={0}
-            maxV={3500}
+            maxV={model.tokMax}
             envs={model.envs}
+            envLines={model.envLines}
             xCoords={model.xCoords}
+            svgW={model.svgW}
+            svgH={model.svgH}
+            padLeft={model.padLeft}
+            padRight={model.padRight}
+            padTop={model.padTop}
+            padBottom={model.padBottom}
             series={model.series}
         />
     </div>
 </codemap-line-chart>
 
-<BenchmarkRubricPopover locale={locale} />
+{includePopover && <BenchmarkRubricPopover locale={locale} repos={[repo]} />}
 
 <script>
     import { mountBenchmarkCharts } from "./chart-element";

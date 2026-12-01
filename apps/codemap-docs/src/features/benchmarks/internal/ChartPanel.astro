@@ -1,35 +1,51 @@
 ---
+import { buildLinePath, computePlotY } from "./chart-math";
 import RubricTerm from "./RubricTerm.astro";
-import { CHART_GEOMETRY, computePlotY } from "./series-data";
-import type { BenchmarkSeries } from "./types";
+import type { BenchmarkRepo, BenchmarkSeries } from "./types";
 
 interface Props {
     panelId: "acc" | "tok";
     locale?: "en" | "ko";
+    repo?: BenchmarkRepo;
     showRubricTerms?: boolean;
     title: string;
     ticks: number[];
     minV: number;
     maxV: number;
     envs: string[];
+    envLines: string[][];
     xCoords: number[];
+    svgW: number;
+    svgH: number;
+    padLeft: number;
+    padRight: number;
+    padTop: number;
+    padBottom: number;
     series: BenchmarkSeries[];
 }
 
 const {
     panelId,
     locale = "en",
+    repo = "grafana",
     showRubricTerms = false,
     title,
     ticks,
     minV,
     maxV,
     envs,
+    envLines,
     xCoords,
+    svgW,
+    svgH,
+    padLeft,
+    padRight,
+    padTop,
+    padBottom,
     series,
 } = Astro.props;
-const { svgW, svgH, padLeft, padRight, padTop, padBottom } = CHART_GEOMETRY;
 const plotH = svgH - padTop - padBottom;
+const orderedSeries = [...series].sort((a, b) => Number(a.primary) - Number(b.primary));
 ---
 
 <div class="bench-chart-card" data-chart-panel={panelId}>
@@ -38,8 +54,8 @@ const plotH = svgH - padTop - padBottom;
         {
             showRubricTerms && (
                 <div class="bench-chart-terms">
-                    <RubricTerm term="core" locale={locale} variant="chip" />
-                    <RubricTerm term="extended" locale={locale} variant="chip" />
+                    <RubricTerm term="core" locale={locale} repo={repo} variant="chip" />
+                    <RubricTerm term="extended" locale={locale} repo={repo} variant="chip" />
                 </div>
             )
         }
@@ -49,7 +65,7 @@ const plotH = svgH - padTop - padBottom;
             <g data-grid-group={panelId}>
                 {
                     ticks.map((t, idx) => {
-                        const y = computePlotY(t, minV, maxV);
+                        const y = computePlotY(t, minV, maxV, padTop, plotH);
                         const lbl =
                             panelId === "acc"
                                 ? `${t}%`
@@ -79,16 +95,23 @@ const plotH = svgH - padTop - padBottom;
                 }
             </g>
             {
-                envs.map((env, ei) => (
-                    <text
-                        class="axis-label env-label"
-                        x={xCoords[ei].toFixed(1)}
-                        y={svgH - 10}
-                        text-anchor="middle"
-                    >
-                        {env}
-                    </text>
-                ))
+                envLines.map((lines, ei) => {
+                    const baseY = lines.length > 1 ? svgH - 22 : svgH - 10;
+                    return (
+                        <text
+                            class:list={["axis-label", "env-label", lines.length > 1 && "is-compact"]}
+                            x={xCoords[ei].toFixed(1)}
+                            y={baseY}
+                            text-anchor="middle"
+                        >
+                            {lines.map((line, li) => (
+                                <tspan x={xCoords[ei].toFixed(1)} dy={li === 0 ? "0" : "12"}>
+                                    {line}
+                                </tspan>
+                            ))}
+                        </text>
+                    );
+                })
             }
             <line
                 class="hover-guide"
@@ -99,40 +122,49 @@ const plotH = svgH - padTop - padBottom;
                 y2={padTop + plotH}></line>
             <g data-lines-group={panelId}>
                 {
-                    series.map((s) => {
+                    orderedSeries.map((s) => {
                         const values = panelId === "acc" ? s.acc : s.tok;
-                        const pts = values
-                            .map((v, i) => `${xCoords[i].toFixed(1)},${computePlotY(v, minV, maxV).toFixed(1)}`)
-                            .join(" ");
+                        const pathD = buildLinePath(values, xCoords, minV, maxV, padTop, plotH);
+                        const isHollow = s.marker === "hollow";
                         return (
                             <g class="series-group" data-series-id={s.id}>
-                                <polyline
-                                    class="series-line"
-                                    points={pts}
-                                    fill="none"
-                                    stroke={s.color}
-                                    stroke-width={s.width}
-                                    stroke-dasharray={s.dash || undefined}
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                />
-                                {values.map((v, ei) => (
-                                    <circle
-                                        class="series-point"
-                                        data-env-idx={ei}
-                                        cx={xCoords[ei].toFixed(1)}
-                                        cy={computePlotY(v, minV, maxV).toFixed(1)}
-                                        r={s.primary ? "4.2" : "3.4"}
-                                        fill={s.color}
+                                {pathD && (
+                                    <path
+                                        class="series-line"
+                                        d={pathD}
+                                        fill="none"
+                                        stroke={s.color}
+                                        stroke-width={s.width}
+                                        stroke-dasharray={s.dash || undefined}
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
                                     />
-                                ))}
+                                )}
+                                {values.map((v, ei) =>
+                                    v === null ? null : (
+                                        <circle
+                                            class:list={["series-point", isHollow && "is-hollow"]}
+                                            data-env-idx={ei}
+                                            cx={xCoords[ei].toFixed(1)}
+                                            cy={computePlotY(v, minV, maxV, padTop, plotH).toFixed(1)}
+                                            r={s.primary ? "4.2" : "3.4"}
+                                            fill={isHollow ? "var(--cm-bg-surface)" : s.color}
+                                            stroke={isHollow ? s.color : undefined}
+                                            stroke-width={isHollow ? "2" : undefined}
+                                            style={isHollow ? `--series-color: ${s.color}` : undefined}
+                                        />
+                                    ),
+                                )}
                             </g>
                         );
                     })
                 }
             </g>
         </svg>
-        <div class="env-hit-grid">
+        <div
+            class="env-hit-grid"
+            style={`grid-template-columns: repeat(${envs.length}, 1fr);`}
+        >
             {
                 envs.map((env, ei) => (
                     <button

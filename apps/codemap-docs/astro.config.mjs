@@ -96,6 +96,23 @@ export default defineConfig({
                             label: "Detailed Results",
                             translations: { ko: "상세 결과" },
                         },
+                        {
+                            label: "Archive",
+                            translations: { ko: "이전 버전" },
+                            collapsed: true,
+                            items: [
+                                {
+                                    slug: "benchmarks/v1-0-0",
+                                    label: "v1.0.0 Summary",
+                                    translations: { ko: "v1.0.0 요약" },
+                                },
+                                {
+                                    slug: "benchmarks/v1-0-0/details",
+                                    label: "v1.0.0 Details",
+                                    translations: { ko: "v1.0.0 상세 결과" },
+                                },
+                            ],
+                        },
                     ],
                 },
                 {

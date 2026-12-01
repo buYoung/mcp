@@ -1,83 +1,99 @@
 ---
 title: 벤치마크
-description: pi direct, pi codemode, Codex code mode 세 환경에서 codemap-search 0.14.2, rg 15.2.0, 오픈소스 MCP 서버 4종을 Grafana에서 비교한 요약 결과입니다.
+description: 6개 클라이언트·모델 환경에서 codemap-search 1.2.0, rg 15.2.0, 오픈소스 MCP 서버 4종을 Grafana와 Zed에서 비교한 요약 결과입니다.
 ---
 
-import { BenchmarkLineCharts } from "@features/benchmarks";
+import { BenchmarkLineCharts, BenchmarkRubricPopover, BenchmarkVersionNav } from "@features/benchmarks";
+
+<BenchmarkVersionNav locale="ko" version="v1-2-0" page="summary" />
 
 ## 측정 조건
 
-읽기 전용 [grafana/grafana](https://github.com/grafana/grafana) TypeScript·Go 저장소에서 `gpt-6.1-sol`(`medium`)으로 다단계 아키텍처 질문 `3`개를 세 클라이언트 환경마다 도구별로 `3`회씩 풀고, 블라인드 채점기가 답변당 필수 사실 `12`개(`Core` `7` + `Extended` `5`) 충족 여부를 채점했습니다.
+`codemap-search 1.2.0`, `rg 15.2.0`, 오픈소스 MCP 서버 4종을 [grafana/grafana](https://github.com/grafana/grafana)(TypeScript·Go)와 [zed-industries/zed](https://github.com/zed-industries/zed)(Rust)에서 평가했습니다. `6`개 클라이언트·모델 환경마다 저장소당 `3`문항을 `3`회씩 풀어(`641/648` 검증), 블라인드 채점기(`gpt-6.2-astra`)가 답변당 필수 사실 `12`개(`Core` `7` + `Extended` `5`)를 채점했습니다.
 
-### 평가 질문과 정답 범위
+### 평가 문항
 
-- **`git-sync-job-dispatch`**
-  - **질문**: "메시지 버스 패턴 중 Git 저장소 동기화 작업이 그 작업을 실행하는 처리기까지 전달되는 구간 다 확인해줘."
-  - **정답 범위 (`Core` `7` · `Extended` `5`)**: 화면·컨트롤러·웹훅의 동기화 요청이 메모리 큐가 아니라 API 서버의 작업 리소스 생성으로 저장되고, KV 백엔드 커밋 뒤 NATS 변경 알림이 발행되어 작업 인포머 큐 그룹 구독과 드라이버 큐를 거쳐 선점(claim) 후 동기화 처리기로 이어지는 경로입니다. 확장 항목은 구독 실패 시 재조회 단독 시작, 두 실행 호스트 조립, 갱신 알림 중복 적재 방지, 발행 실패 시 쓰기 유지, 선점 재시도·쿨다운을 확인합니다.
-- **`alertmanager-config-autosync`**
-  - **질문**: "Kubernetes 방식 API 중 외부 Alertmanager 설정을 가져오는 자동 동기화와 연결되는 구간 다 확인해줘."
-  - **정답 범위 (`Core` `7` · `Extended` `5`)**: 설정 화면이 싱글턴 설정 리소스를 조회·패치하면 어드미션 검증기가 대상 데이터소스를 확인하고, 주기적 폴링 선처리가 데이터소스 프록시 HTTP로 외부 Alertmanager 설정을 가져와 저장한 뒤 리소스 상태에 동기화 결과를 기록해 화면에 반영하는 경로입니다. 확장 항목은 해시 비교를 통한 변경 시 저장, 해제 시 정리, 동기화 활성 중 수동 가져오기 차단(`409`), 관리 주체 분기, 실패 사유·응답(`404`) 구분을 확인합니다.
-- **`scope-annotation-filter`**
-  - **질문**: "스코프 필터 중 대시보드 주석 저장·조회와 연결되는 구간 다 확인해줘."
-  - **정답 범위 (`Core` `7` · `Extended` `5`)**: 스코프 필터 토글과 대시보드 변수에서 추출한 스코프 이름 목록이 데이터소스 조회, 패널 컨텍스트 생성·수정, 주석 목록 패널 세 진입점을 거쳐 Kubernetes 방식 주석 클라이언트의 조회 쿼리와 요청 본문으로 전달되고, 주석 앱 검색 라우트와 저장소 백엔드별 스코프 필터링까지 이어지는 경로입니다. 확장 항목은 레거시 REST 경로 미전달과 백엔드별 미지원 거부·무시 처리를 확인합니다.
+#### Grafana
+
+- **`git-sync-job-dispatch`** (`Core` 7 · `Extended` 5) — "메시지 버스 패턴 중 Git 저장소 동기화 작업이 그 작업을 실행하는 처리기까지 전달되는 구간 다 확인해줘."
+- **`alertmanager-config-autosync`** (`Core` 7 · `Extended` 5) — "Kubernetes 방식 API 중 외부 Alertmanager 설정을 가져오는 자동 동기화와 연결되는 구간 다 확인해줘."
+- **`scope-annotation-filter`** (`Core` 7 · `Extended` 5) — "스코프 필터 중 대시보드 주석 저장·조회와 연결되는 구간 다 확인해줘."
+
+#### Zed
+
+- **`agent-sandbox-isolation`** (`Core` 7 · `Extended` 5) — "에이전트가 터미널 명령이나 외부 요청을 실행할 때 샌드박스로 파일 쓰기와 네트워크를 격리하고 권한을 확장하는 흐름을 다 확인해줘."
+- **`branch-diff-and-gutter-base`** (`Core` 7 · `Extended` 5) — "깃 패널이나 변경 비교 화면에서 기준 브랜치와 현재 작업 내용을 함께 비교하고 편집기 여백 표시까지 이어지는 흐름을 다 확인해줘."
+- **`lsp-call-hierarchy`** (`Core` 7 · `Extended` 5) — "편집기에서 함수의 호출 계층을 조회해 방향을 바꾸고 단계적으로 펼치며 이동하는 흐름을 원격 언어 서버 처리까지 다 확인해줘."
 
 ### 비교 도구와 고정 버전
 
-| 도구·버전 | 공식 프로젝트·패키지 | 고정 커밋 | 사용 도구 |
+| 도구 | 저장소 | 커밋 | 사용 도구 |
 | --- | --- | --- | --- |
-| `codemap-search 0.14.2` | [buYoung/mcp](https://github.com/buYoung/mcp) (`codemap-search`) | `e727d20c6` | `codemap-search` 도구만 사용 ([Jev 필터](/ko/configuration/#jev-필터) 비활성) |
-| `Graphify 0.9.95` | [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify) (PyPI `graphifyy`) | `92741d16` | `Graphify` + 추가 도구(`read`, `grep`, `find`, `ls`, `shell`) 사용 |
-| `zvec-grep 0.2.2` | [zvec-ai/zvec-grep](https://github.com/zvec-ai/zvec-grep) (npm `@zvec/zvec-grep`) | `b1a9148e` | `zvec-grep` + 추가 도구(`read`, `grep`, `find`, `ls`, `shell`) 사용 |
-| `codebase-memory-mcp 0.12.1` | [DeusData/codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | `a7158ac2` | `codebase-memory-mcp` + 추가 도구(`read`, `shell`) 사용 |
-| `rg 15.2.0` (기준군) | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | `e89fff89` | 기본 도구(`rg`, `read`, `grep`, `find`, `ls`, `shell`)만 사용 (MCP 없음) |
-| `CodeGraph 1.6.2` | [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) (npm `@colbymchenry/codegraph`) | `6560052a` | `CodeGraph` + 추가 도구(`grep`, `read`, `find`, `ls`, `shell`) 사용 |
-| `Serena 2.1.0` (제외) | [oraios/serena](https://github.com/oraios/serena) (PyPI `serena-agent`) | `5e4f5cd1` | Go/TypeScript LSP MCP (사전 제외) |
-
-`Serena 2.1.0`은 Grafana의 Go·TypeScript LSP 초기 색인에 1회당 약 `34–70`분이 걸려 본 측정에서 제외했습니다.
+| `codemap-search 1.2.0` | [buYoung/mcp](https://github.com/buYoung/mcp) | `466de4b0a` | `codemap-search`만 사용 ([Jev 필터](/ko/configuration/#jev-필터) 끔) |
+| `CodeGraph 1.6.2` | [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) | `6560052a` | `CodeGraph` + `read`/`grep`/`find`/`ls`/`shell` |
+| `codebase-memory-mcp 0.12.1` | [DeusData/codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | `a7158ac2` | `codebase-memory-mcp` + `read`/`shell` |
+| `rg 15.2.0` (기준군) | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) | `e89fff89` | 기본 도구만 사용 (`rg`, `read`, `grep`, `find`, `ls`, `shell`) |
+| `zvec-grep 0.2.2` | [zvec-ai/zvec-grep](https://github.com/zvec-ai/zvec-grep) | `b1a9148e` | `zvec-grep` + `read`/`grep`/`find`/`ls`/`shell` |
+| `Graphify 0.9.95` | [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify) | `92741d16` | `Graphify` + `read`/`grep`/`find`/`ls`/`shell` |
 
 ### 에이전트 클라이언트, 모델, 실행 환경
 
-| 구성 요소 / 실행 환경 | 고정 버전 및 조건 |
+| 환경 | 구성 |
 | --- | --- |
-| 평가 코드베이스 | [grafana/grafana](https://github.com/grafana/grafana) 커밋 `c0a598f5a49abf2014f67e806075d8ad267c9efb`, `2026-10-26`, TypeScript/Go 추적 파일 `24,115`개 |
-| 풀이 모델 | `gpt-6.1-sol` (`medium`), 환경·도구·문항당 독립 `3`회 실행 |
-| 블라인드 채점 모델 | `gpt-6-astra` (`high`), 도구·저장소 접근 없이 문항당 필수 사실 `12`개 채점 |
-| `pi direct` | `pi 1.4.0` + `@buyong/pi-mcp-adapter 0.1.2`; 턴마다 MCP 도구를 직접 호출하며 저장소 내 `read`, `grep`, `find`, `ls`만 병행(`bash` 없음) |
-| `pi codemode` | `pi 1.4.0` + `@buyong/pi-mcp-adapter 0.1.2` + QuickJS `codemode`; JS로 호출을 묶고 출력을 추려 반환(호출당 출력 상한 `10k`토큰) |
-| `Codex code mode` | `Codex CLI 0.164.0`; JS `exec`·`wait` 셀에서 MCP 도구와 저장소 내 읽기 전용 셸 실행(호출당 출력 상한 기본 `10k`토큰, `codemap-search 0.14.2`는 `100k`토큰) |
+| 대상 저장소 | [grafana/grafana](https://github.com/grafana/grafana) (`c0a598f5a`, TS/Go `24,115`파일) · [zed-industries/zed](https://github.com/zed-industries/zed) (`985bbf42e`, Rust `4,404`파일) |
+| 모델 | 풀이 `gpt-6.2-sol`(`medium`)·`claude-opus-5-5`(`medium`); 블라인드 채점 `gpt-6.2-astra`(`high`) |
+| `pi direct (Sol / Opus)` | `pi 1.7.0` + `@buyong/pi-mcp-adapter`; MCP 직접 호출 + 저장소 내 `read`/`grep`/`find`/`ls` |
+| `pi codemode (Sol / Opus)` | `pi 1.7.0` + QuickJS `codemode`; JS 묶음 호출·필터링 (호출당 출력 상한 `10k`토큰) |
+| `Codex code mode (Sol)` | `Codex CLI 0.172.0`; JS `exec`·`wait` 셀에서 MCP + 읽기 전용 셸 실행 |
+| `Claude Code (Opus)` | `Claude Code 2.1.332`; 헤드리스 MCP + 저장소 내 `Read`/`Grep`/`Glob`/`Bash` |
 
-### Grafana 색인 규모와 구축 시간
+### 색인 규모와 구축 시간
 
-| 도구 | 색인 파일·그래프 엔티티 수 | 색인 디스크 크기 | 색인 구축 시간 (`pi` 두 환경 / `Codex code mode` 준비) |
-| --- | --- | --- | --- |
-| `codemap-search 0.14.2` | `19,757`개 파일 | `136.5–138.3 MiB` | `12.96 s` / `16.18 s` |
-| `codebase-memory-mcp 0.12.1` | `21,430`개 추적 파일 (`525,952`개 노드; `pi` `1,562,241` / `Codex` `1,562,181`개 엣지) | `1,915.9–1,916.9 MiB` | `34.35 s` / `56.95 s` |
-| `CodeGraph 1.6.2` | `17,094`개 파일 (`314,436`개 노드, `1,035,428`개 엣지) | `1,194.3 MiB` (`+ 1.9 MiB` 상태) | `88.82 s` / `101.00 s` |
-| `zvec-grep 0.2.2` | `22,642`개 파일 (`175,403`개 엔티티) | `961.9 MiB` (`+ 32.0 MiB` 모델 캐시) | `147.68 s` / `154.22 s` |
-| `Graphify 0.9.95` | AST 스캔 코드 `19,823`개 파일 (`160,008`개 노드, `867,900`개 엣지) | `626.8 MiB` | `311.73 s` / `366.08 s` |
-| `rg 15.2.0` (기준군) | 없음 (실시간 디스크 검색) | `0 MiB` | `0 s` |
-| `Serena 2.1.0` (제외) | Go + TypeScript LSP | — | `~34–70 min` (사전 제외) |
+| 도구 | Grafana (크기 / 구축) | Zed (크기 / 구축) |
+| --- | ---: | ---: |
+| `codemap-search 1.2.0` | 138 MiB / 13.3 s | 57 MiB / 9.9 s |
+| `codebase-memory-mcp 0.12.1` | 1,917 MiB / 39.5 s | 737 MiB / 14.7 s |
+| `CodeGraph 1.6.2` | 1,194 MiB / 101.7 s | 513 MiB / 41.8 s |
+| `zvec-grep 0.2.2` | 962 MiB* / 164.9 s | 604 MiB* / 110.4 s |
+| `Graphify 0.9.95` | 607 MiB / 324.8 s | 336 MiB / 97.2 s |
+| `rg 15.2.0` | 0 MiB / 0 s | 0 MiB / 0 s |
+
+`*` 공용 임베딩 모델 캐시 `+32 MiB` 제외(`zvec-grep`).
 
 ## 요약 결과
 
-<BenchmarkLineCharts locale="ko" />
+### Grafana (318/324)
 
-| 도구 | `pi direct` | `pi codemode` | `Codex code mode` | Core 완결 (7/7) 답변 (3개 환경) | 답변당 평균 총 토큰 | 답변당 평균 비캐시 합계 | 답변당 평균 호출 | 답변당 기본·보조 도구 호출 | 테스트·생성 인용 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `codemap-search 0.14.2` | 96/108 | 97/108 | 98/108 | 5/9 · 6/9 · 6/9 | 946k · 829k · 1,333k | 98k · 101k · 133k | 45.1 · 39.2 · 50.4 | 0.0 · 0.0 · 0.0 | 0 · 0 · 0 |
-| `Graphify 0.9.95` | 93/108 | 88/108 | 94/108 | 3/9 · 2/9 · 5/9 | 1,008k · 746k · 1,183k | 93k · 93k · 108k | 55.8 · 66.0 · 70.6 | 16.8 · 22.9 · 11.2 | 8 · 9 · 8 |
-| `zvec-grep 0.2.2` | 89/108 | 71/84 (답변 7개) | 87/108 | 3/9 · 3/7 · 4/9 | 784k · 608k · 869k | 77k · 79k · 96k | 45.6 · 55.6 · 20.9 | 38.6 · 48.4 · 15.7 | 4 · 2 · 4 |
-| `codebase-memory-mcp 0.12.1` | 87/108 | 84/108 | 85/108 | 3/9 · 3/9 · 2/9 | 1,331k · 1,190k · 1,827k | 89k · 113k · 144k | 73.9 · 94.1 · 103.1 | 5.0 · 6.3 · 2.1 | 7 · 9 · 6 |
-| `rg 15.2.0` | 86/108 | 87/108 | 89/108 | 3/9 · 1/9 · 5/9 | 555k · 505k · 866k | 68k · 76k · 104k | 63.7 · 66.6 · 20.3 | 63.7 · 66.6 · 20.3 | 6 · 6 · 5 |
-| `CodeGraph 1.6.2` | 78/108 | 85/108 | 86/108 | 2/9 · 3/9 · 3/9 | 1,727k · 1,724k · 3,309k | 132k · 142k · 194k | 24.7 · 26.3 · 36.3 | 2.8 · 4.6 · 3.4 | 5 · 5 · 4 |
+<BenchmarkLineCharts locale="ko" version="v1-2-0" repo="grafana" includePopover={false} />
 
-- **`·` 구분 순서**: 세 값은 `pi direct` · `pi codemode` · `Codex code mode` 순서입니다.
-- **통계적 유의성 (`p < 0.05`, 문항 층화 순열 검정)**:
-  - `codemap-search 0.14.2`는 `3`개 환경 모두에서 `rg 15.2.0`, `CodeGraph 1.6.2`, `codebase-memory-mcp 0.12.1`보다 충족 건수가 유의하게 높았습니다.
-  - `Graphify 0.9.95` 대비로는 `pi codemode`에서, `zvec-grep 0.2.2` 대비로는 `Codex code mode`에서 유의하게 높았습니다.
-  - 나머지 오픈소스 MCP 서버 `4`종은 어느 환경에서도 `rg 15.2.0`을 유의하게 앞서지 못했습니다(`p >= 0.05`).
-- **실행 특이사항**:
-  - `codemap-search 0.14.2`만 모든 환경에서 기본·보조 도구 호출(`0.0`)과 테스트·생성 파일 인용 답변(`0`) 없이 자체 MCP 도구만으로 응답했습니다.
-  - `*` `pi codemode`의 `zvec-grep 0.2.2`는 한 문항에서 서버 `SIGSEGV` 중단이 두 번 발생해 `9`회 중 `7`회(`71/84`, `84.5%`)만 완료했습니다.
+| 도구 | 충족률 | Core | Extended | Core 완결 (7/7) | 토큰 (비캐시) | 호출 (보조) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `codemap-search 1.2.0` | 81.2% (526/648) | 328/378 | 198/270 | 30/54 (55.6%) | 1,188k (112k) | 50.7 (0.0) |
+| `CodeGraph 1.6.2` | 74.4% (482/648) | 293/378 | 189/270 | 12/54 (22.2%) | 1,480k (120k) | 44.7 (19.6) |
+| `codebase-memory-mcp 0.12.1` | 74.2%* (472/636) | 299/371 | 173/265 | 13/53 (24.5%) | 1,456k (105k) | 99.3 (18.3) |
+| `rg 15.2.0` | 73.9% (479/648) | 296/378 | 183/270 | 15/54 (27.8%) | 1,021k (96k) | 71.2 (71.0) |
+| `zvec-grep 0.2.2` | 70.9%* (417/588) | 262/343 | 155/245 | 13/49 (26.5%) | 931k (91k) | 48.2 (44.1) |
+| `Graphify 0.9.95` | 69.4% (450/648) | 287/378 | 163/270 | 15/54 (27.8%) | 1,221k (98k) | 82.0 (22.7) |
 
-환경별 토큰 분포(중앙값·최소–최대), 쌍별 `p` 값, 문항·세부 항목별 채점표, 하위 도구 호출 상세는 [상세 결과](/ko/benchmarks/details/)에서 확인할 수 있습니다.
+- `codemap-search 1.2.0`는 나머지 `5`개 도구 모두보다 유의하게 높았습니다(양측 `p <= 0.0018`). 다른 MCP 서버 `4`종은 `rg`를 앞서지 못했습니다(`p >= 0.0958`).
+- `*` 미완료 건: `zvec-grep` `49/54`(`SIGSEGV` 중단 `5`회), `codebase-memory-mcp` `53/54`(무효 실행 `1`건).
+
+### Zed (323/324)
+
+<BenchmarkLineCharts locale="ko" version="v1-2-0" repo="zed" includePopover={false} />
+
+| 도구 | 충족률 | Core | Extended | Core 완결 (7/7) | 토큰 (비캐시) | 호출 (보조) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `codemap-search 1.2.0` | 62.3% (404/648) | 264/378 | 140/270 | 1/54 (1.9%) | 1,178k (111k) | 56.8 (0.0) |
+| `rg 15.2.0` | 59.0% (382/648) | 242/378 | 140/270 | 0/54 (0.0%) | 1,116k (102k) | 65.6 (65.4) |
+| `Graphify 0.9.95` | 57.1%* (363/636) | 235/371 | 128/265 | 0/53 (0.0%) | 1,118k (99k) | 66.5 (15.4) |
+| `zvec-grep 0.2.2` | 55.4% (359/648) | 227/378 | 132/270 | 0/54 (0.0%) | 936k (93k) | 47.4 (44.6) |
+| `codebase-memory-mcp 0.12.1` | 55.4% (359/648) | 225/378 | 134/270 | 0/54 (0.0%) | 1,386k (106k) | 81.1 (13.6) |
+| `CodeGraph 1.6.2` | 53.4% (346/648) | 224/378 | 122/270 | 0/54 (0.0%) | 1,418k (124k) | 37.0 (14.4) |
+
+- `codemap-search 1.2.0`는 다른 MCP 서버 `4`종 모두보다 유의하게 높았고(양측 `p <= 0.0026`), `rg`보다 답변당 `+0.41`개 앞섰습니다(양측 `p = 0.0787` / 단측 `p = 0.0386`).
+- `*` 미완료 건: `Graphify` `53/54`(취소 `1`건).
+
+환경별 표, 토큰 분포, 쌍별 `p` 값, 문항·항목별 채점표, 하위 도구 호출 상세는 [상세 결과](/ko/benchmarks/details/)에서 볼 수 있습니다.
+
+<BenchmarkRubricPopover locale="ko" repos={["grafana", "zed"]} />

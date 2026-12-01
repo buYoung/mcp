@@ -1,0 +1,20 @@
+@import "../../../shared/ui/internal/segmented-control.css";
+
+.bench-version-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-block: 0 1.25rem;
+}
+
+.bench-version-link {
+    text-decoration: none;
+}
+
+.bench-version-link[aria-current="page"] {
+    border: 1px solid var(--cm-border-strong);
+    background: var(--cm-bg-elevated);
+    color: var(--cm-accent-fg);
+    font-weight: 600;
+    box-shadow: var(--cm-shadow-xs);
+}
