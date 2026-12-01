@@ -1,3 +1,33 @@
+@property --bench-fade-start {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+
+@property --bench-fade-end {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+
+@keyframes bench-reveal-fade-start {
+    from {
+        --bench-fade-start: 0px;
+    }
+    to {
+        --bench-fade-start: var(--fade-size);
+    }
+}
+
+@keyframes bench-hide-fade-end {
+    from {
+        --bench-fade-end: var(--fade-size);
+    }
+    to {
+        --bench-fade-end: 0px;
+    }
+}
+
 codemap-bench-rubric {
     display: contents;
 }
@@ -101,10 +131,6 @@ codemap-bench-rubric {
     display: none;
 }
 
-.bench-rubric-popover[data-rubric-scope="single"] .bench-rubric-tablist {
-    display: none;
-}
-
 .bench-rubric-popover-hdr {
     position: sticky;
     inset-block-start: 0;
@@ -172,11 +198,60 @@ codemap-bench-rubric {
 }
 
 .bench-rubric-tablist {
+    --fade-size: 2rem;
+    --fade-dir: right;
+    --fade-start-pos: left;
+    --fade-end-pos: right;
     display: flex;
     flex-wrap: nowrap;
     overflow-x: auto;
     gap: var(--cm-gap-xs);
-    scrollbar-width: thin;
+    scrollbar-width: none;
+    scroll-padding-inline: var(--fade-size);
+    transition:
+        --bench-fade-start 0.2s,
+        --bench-fade-end 0.2s;
+    mask:
+        linear-gradient(black, black) no-clip subtract,
+        linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 / var(--bench-fade-start) 100%
+        no-repeat no-clip,
+        linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 / var(--bench-fade-end) 100%
+        no-repeat no-clip;
+}
+
+.bench-rubric-tablist:dir(rtl) {
+    --fade-dir: left;
+    --fade-start-pos: right;
+    --fade-end-pos: left;
+}
+
+.bench-rubric-tablist::-webkit-scrollbar {
+    display: none;
+}
+
+.bench-rubric-tablist.more-start {
+    --bench-fade-start: var(--fade-size);
+}
+
+.bench-rubric-tablist.more-end {
+    --bench-fade-end: var(--fade-size);
+}
+
+@supports (animation-timeline: scroll(self inline)) {
+    .bench-rubric-tablist {
+        transition: none;
+        animation:
+            bench-reveal-fade-start 1ms linear both,
+            bench-hide-fade-end 1ms linear both;
+        animation-timeline: scroll(self inline);
+        animation-range:
+            0 var(--fade-size),
+            calc(100% - var(--fade-size)) 100%;
+    }
+}
+
+.bench-rubric-popover[data-rubric-scope="single"] .bench-rubric-tablist {
+    display: none;
 }
 
 .bench-rubric-tab {
@@ -202,6 +277,10 @@ codemap-bench-rubric {
         color var(--cm-transition-fast);
 }
 
+.bench-rubric-tab[hidden] {
+    display: none;
+}
+
 .bench-rubric-tab:hover {
     border-color: var(--cm-border-strong);
     background: var(--cm-bg-hover);
@@ -222,8 +301,8 @@ codemap-bench-rubric {
 .bench-rubric-tab[aria-selected="true"]::after {
     content: "";
     position: absolute;
-    inset: auto 0.35rem 0;
-    border-block-end: 2px solid var(--cm-accent-fg);
+    inset: auto 0.4rem 0;
+    border-block-end: 2px solid currentColor;
 }
 
 .bench-rubric-panel[hidden] {
