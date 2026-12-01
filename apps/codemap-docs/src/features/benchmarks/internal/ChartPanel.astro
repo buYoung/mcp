@@ -1,6 +1,6 @@
 ---
+import { buildLinePath, computePlotY } from "./chart-math";
 import RubricTerm from "./RubricTerm.astro";
-import { computePlotY } from "./series-data";
 import type { BenchmarkRepo, BenchmarkSeries } from "./types";
 
 interface Props {
@@ -45,6 +45,7 @@ const {
     series,
 } = Astro.props;
 const plotH = svgH - padTop - padBottom;
+const orderedSeries = [...series].sort((a, b) => Number(a.primary) - Number(b.primary));
 ---
 
 <div class="bench-chart-card" data-chart-panel={panelId}>
@@ -121,36 +122,39 @@ const plotH = svgH - padTop - padBottom;
                 y2={padTop + plotH}></line>
             <g data-lines-group={panelId}>
                 {
-                    series.map((s) => {
+                    orderedSeries.map((s) => {
                         const values = panelId === "acc" ? s.acc : s.tok;
-                        const pts = values
-                            .map(
-                                (v, i) =>
-                                    `${xCoords[i].toFixed(1)},${computePlotY(v, minV, maxV, padTop, plotH).toFixed(1)}`,
-                            )
-                            .join(" ");
+                        const pathD = buildLinePath(values, xCoords, minV, maxV, padTop, plotH);
+                        const isHollow = s.marker === "hollow";
                         return (
                             <g class="series-group" data-series-id={s.id}>
-                                <polyline
-                                    class="series-line"
-                                    points={pts}
-                                    fill="none"
-                                    stroke={s.color}
-                                    stroke-width={s.width}
-                                    stroke-dasharray={s.dash || undefined}
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                />
-                                {values.map((v, ei) => (
-                                    <circle
-                                        class="series-point"
-                                        data-env-idx={ei}
-                                        cx={xCoords[ei].toFixed(1)}
-                                        cy={computePlotY(v, minV, maxV, padTop, plotH).toFixed(1)}
-                                        r={s.primary ? "4.2" : "3.4"}
-                                        fill={s.color}
+                                {pathD && (
+                                    <path
+                                        class="series-line"
+                                        d={pathD}
+                                        fill="none"
+                                        stroke={s.color}
+                                        stroke-width={s.width}
+                                        stroke-dasharray={s.dash || undefined}
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
                                     />
-                                ))}
+                                )}
+                                {values.map((v, ei) =>
+                                    v === null ? null : (
+                                        <circle
+                                            class:list={["series-point", isHollow && "is-hollow"]}
+                                            data-env-idx={ei}
+                                            cx={xCoords[ei].toFixed(1)}
+                                            cy={computePlotY(v, minV, maxV, padTop, plotH).toFixed(1)}
+                                            r={s.primary ? "4.2" : "3.4"}
+                                            fill={isHollow ? "var(--cm-bg-surface)" : s.color}
+                                            stroke={isHollow ? s.color : undefined}
+                                            stroke-width={isHollow ? "2" : undefined}
+                                            style={isHollow ? `--series-color: ${s.color}` : undefined}
+                                        />
+                                    ),
+                                )}
                             </g>
                         );
                     })

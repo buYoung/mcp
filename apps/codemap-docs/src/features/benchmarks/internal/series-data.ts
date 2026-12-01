@@ -1,8 +1,6 @@
-import type { BenchmarkPayload, BenchmarkRepo, BenchmarkSeries, BenchmarkVersion } from "./types";
+export { buildLinePath, computePlotY } from "./chart-math";
 
-export function computePlotY(val: number, minV: number, maxV: number, padTop: number, plotH: number): number {
-    return padTop + plotH - ((val - minV) / (maxV - minV)) * plotH;
-}
+import type { BenchmarkPayload, BenchmarkRepo, BenchmarkSeries, BenchmarkVersion } from "./types";
 
 function computeXCoords(count: number, padLeft: number, plotW: number, inset: number): number[] {
     if (count <= 1) return [padLeft + plotW / 2];
@@ -101,12 +99,13 @@ function getV100Series(isKo: boolean): BenchmarkSeries[] {
 
 const V120_GRAFANA_EN: BenchmarkSeries[] = [
     {
-        id: "codemap-search",
-        label: "codemap-search",
+        id: "codemap-search-1-2-0",
+        label: "codemap-search 1.2.0",
         color: "var(--sl-color-text-accent)",
         dash: "",
         width: 2.75,
         primary: true,
+        marker: "solid",
         acc: [90.7, 92.6, 88.9, 70.4, 79.6, 64.8],
         accDetail: [
             "90.7% (98/108)",
@@ -124,6 +123,33 @@ const V120_GRAFANA_EN: BenchmarkSeries[] = [
             "744k (uncached 81k)",
             "745k (uncached 91k)",
             "754k (uncached 77k)",
+        ],
+    },
+    {
+        id: "codemap-search-1-0-0",
+        label: "codemap-search 1.0.0",
+        color: "var(--cm-code-fg)",
+        dash: "4 3",
+        width: 2,
+        primary: false,
+        marker: "hollow",
+        acc: [88.9, 89.8, 90.7, null, null, null],
+        accDetail: [
+            "88.9% (96/108) · gpt-6.1-sol",
+            "89.8% (97/108) · gpt-6.1-sol",
+            "90.7% (98/108) · gpt-6.1-sol",
+            null,
+            null,
+            null,
+        ],
+        tok: [946, 829, 1333, null, null, null],
+        tokDetail: [
+            "946k (uncached 98k) · gpt-6.1-sol",
+            "829k (uncached 101k) · gpt-6.1-sol",
+            "1,333k (uncached 133k) · gpt-6.1-sol",
+            null,
+            null,
+            null,
         ],
     },
     {
@@ -260,12 +286,13 @@ const V120_GRAFANA_EN: BenchmarkSeries[] = [
 
 const V120_GRAFANA_KO: BenchmarkSeries[] = [
     {
-        id: "codemap-search",
-        label: "codemap-search",
+        id: "codemap-search-1-2-0",
+        label: "codemap-search 1.2.0",
         color: "var(--sl-color-text-accent)",
         dash: "",
         width: 2.75,
         primary: true,
+        marker: "solid",
         acc: [90.7, 92.6, 88.9, 70.4, 79.6, 64.8],
         accDetail: [
             "90.7% (98/108)",
@@ -283,6 +310,33 @@ const V120_GRAFANA_KO: BenchmarkSeries[] = [
             "744k (비캐시 81k)",
             "745k (비캐시 91k)",
             "754k (비캐시 77k)",
+        ],
+    },
+    {
+        id: "codemap-search-1-0-0",
+        label: "codemap-search 1.0.0",
+        color: "var(--cm-code-fg)",
+        dash: "4 3",
+        width: 2,
+        primary: false,
+        marker: "hollow",
+        acc: [88.9, 89.8, 90.7, null, null, null],
+        accDetail: [
+            "88.9% (96/108) · gpt-6.1-sol",
+            "89.8% (97/108) · gpt-6.1-sol",
+            "90.7% (98/108) · gpt-6.1-sol",
+            null,
+            null,
+            null,
+        ],
+        tok: [946, 829, 1333, null, null, null],
+        tokDetail: [
+            "946k (비캐시 98k) · gpt-6.1-sol",
+            "829k (비캐시 101k) · gpt-6.1-sol",
+            "1,333k (비캐시 133k) · gpt-6.1-sol",
+            null,
+            null,
+            null,
         ],
     },
     {
@@ -419,12 +473,13 @@ const V120_GRAFANA_KO: BenchmarkSeries[] = [
 
 const V120_ZED_EN: BenchmarkSeries[] = [
     {
-        id: "codemap-search",
-        label: "codemap-search",
+        id: "codemap-search-1-2-0",
+        label: "codemap-search 1.2.0",
         color: "var(--sl-color-text-accent)",
         dash: "",
         width: 2.75,
         primary: true,
+        marker: "solid",
         acc: [61.1, 60.2, 63.0, 65.7, 66.7, 57.4],
         accDetail: [
             "61.1% (66/108)",
@@ -578,12 +633,13 @@ const V120_ZED_EN: BenchmarkSeries[] = [
 
 const V120_ZED_KO: BenchmarkSeries[] = [
     {
-        id: "codemap-search",
-        label: "codemap-search",
+        id: "codemap-search-1-2-0",
+        label: "codemap-search 1.2.0",
         color: "var(--sl-color-text-accent)",
         dash: "",
         width: 2.75,
         primary: true,
+        marker: "solid",
         acc: [61.1, 60.2, 63.0, 65.7, 66.7, 57.4],
         accDetail: [
             "61.1% (66/108)",

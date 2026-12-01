@@ -39,7 +39,18 @@ const model = getBenchmarkChartModel(locale, version, repo);
                             stroke-width={s.width}
                             stroke-dasharray={s.dash || undefined}
                         />
-                        <circle cx="11" cy="5" r="2.8" fill={s.color} />
+                        {s.marker === "hollow" ? (
+                            <circle
+                                cx="11"
+                                cy="5"
+                                r="2.8"
+                                fill="var(--cm-bg-surface)"
+                                stroke={s.color}
+                                stroke-width="1.8"
+                            />
+                        ) : (
+                            <circle cx="11" cy="5" r="2.8" fill={s.color} />
+                        )}
                     </svg>
                     <span>{s.label}</span>
                 </Button>

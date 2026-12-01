@@ -9,10 +9,11 @@ export interface BenchmarkSeries {
     dash: string;
     width: number;
     primary: boolean;
-    acc: number[];
-    accDetail: string[];
-    tok: number[];
-    tokDetail: string[];
+    marker?: "solid" | "hollow";
+    acc: Array<number | null>;
+    accDetail: Array<string | null>;
+    tok: Array<number | null>;
+    tokDetail: Array<string | null>;
 }
 
 export interface BenchmarkPayload {
