@@ -164,7 +164,7 @@ core-foundation-sys = "0.8.7"
 
 [target.'cfg(windows)'.dependencies]
 # Win32 Globalization bindings used only on Windows for generated config comment language.
-windows-sys = { version = "0.61.2", features = ["Win32_Globalization"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Globalization"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Linux locale parsing is delegated to sys-locale instead of hand-rolled env parsing.
