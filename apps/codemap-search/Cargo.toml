@@ -80,7 +80,7 @@ tree-sitter-nix = "0.3.0" # MIT
 tree-sitter-md = { version = "0.5.4", features = ["parser"] } # MIT
 # No compatible tree-sitter grammar is published for indented `.sass`. Raffia provides a
 # lossless Sass AST with byte spans, preserving the same source-coordinate contract.
-raffia = "0.13.0" # MIT
+raffia = "0.14.0" # MIT
 
 # Tantivy search engine for BM25 text indexing
 tantivy = { version = "0.27", features = ["zstd-compression"] }
@@ -89,7 +89,7 @@ tantivy = { version = "0.27", features = ["zstd-compression"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Local usage analytics with fixed retention; bundle SQLite for standalone installs.
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 # Verify indexed declaration evidence without retaining another copy of every source file.
 blake3 = "1.8.7"
 # PII checksum/date validation; no Presidio or Python runtime is required.
@@ -164,7 +164,7 @@ core-foundation-sys = "0.8.7"
 
 [target.'cfg(windows)'.dependencies]
 # Win32 Globalization bindings used only on Windows for generated config comment language.
-windows-sys = { version = "0.61.2", features = ["Win32_Globalization"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Globalization"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Linux locale parsing is delegated to sys-locale instead of hand-rolled env parsing.
