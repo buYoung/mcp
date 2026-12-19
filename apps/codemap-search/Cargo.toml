@@ -150,7 +150,7 @@ globset = "0.4"
 # Filesystem watcher (inotify/FSEvents/ReadDirectoryChanges) driving autonomous
 # incremental index refresh (`watcher.rs`). The debounce loop is hand-written —
 # no `notify-debouncer-*` crate.
-notify = "8.2.0"
+notify = "9.0.0"
 
 # tree-sitter 0.22+ yields query matches as a `StreamingIterator` (not std
 # `Iterator`), driving the `while let Some(mat) = matches.next()` loop in
