@@ -78,19 +78,19 @@
     outline-offset: 2px;
 }
 
-.cm-btn--primary:hover:not(:disabled) {
+.cm-btn--primary:where(:hover:not(:disabled)) {
     background: color-mix(in srgb, var(--cm-accent-solid) 88%, var(--cm-fg));
     border-color: color-mix(in srgb, var(--cm-accent-solid) 88%, var(--cm-fg));
 }
 
-.cm-btn--secondary:hover:not(:disabled),
-.cm-btn--subtle:hover:not(:disabled) {
+.cm-btn--secondary:where(:hover:not(:disabled)),
+.cm-btn--subtle:where(:hover:not(:disabled)) {
     border-color: var(--cm-border-strong);
     background: var(--cm-bg-hover);
     color: var(--cm-fg);
 }
 
-.cm-btn--ghost:hover:not(:disabled) {
+.cm-btn--ghost:where(:hover:not(:disabled)) {
     background: var(--cm-bg-hover);
     color: var(--cm-fg);
 }

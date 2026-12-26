@@ -7,14 +7,16 @@ import { ConfigCodeLens, ConfigDiffCard } from "@features/config-reference";
 
 ## Files and precedence
 
-Specify only the keys you want to override; settings merge per key as `repo > global > built-in default`. Open the [Playground](/playground/) in the top-right header to test settings live.
+Set only the keys you want to override. `config.toml` uses the first value found for each key: repository, global, then built-in default. A repository array replaces the global array; `[]` clears it. Preview example output in the [Playground](/playground/).
 
 | Scope | `config.toml` (behavior) | `auth.toml` (API keys) |
 | --- | --- | --- |
 | Repo | `<repo>/.codemap/config.toml` | `<repo>/.codemap/auth.toml` |
 | Global | `$CODEMAP_HOME/config.toml` (default `~/.codemap/config.toml`) | `$CODEMAP_HOME/auth.toml` (default `~/.codemap/auth.toml`) |
 
-- `.gitignore`, global gitignore, and `.git/info/exclude` apply automatically. Add `.codemapignore` at the repository root to skip extra Git-tracked paths in indexing, `find`, and `grep`.
+Keep `.codemap/auth.toml` out of Git. The server does not edit your Git ignore files.
+
+- `.gitignore`, global gitignore, and `.git/info/exclude` apply by default. Add `.codemapignore` at the repository root to skip extra Git-tracked paths in indexing, `find`, and `grep`.
 - Size keys accept positive integer bytes or quoted strings with `"b"`, `"kb"`, `"mb"`, or `"gb"` (powers of 1024, e.g., `"50mb"` = `52428800`).
 
 ```toml
@@ -33,9 +35,11 @@ read = "workspace"
 
 ## Keys by category
 
-Click any inline badge in a table (such as `▸ Directory exclusions`) to expand its rules right below that row without scrolling away.
+Select a ▸ button to expand the rules below its row.
 
 ### Output and client limits
+
+`max_bytes` limits tool output before delivery. The final response must also fit the smallest of the four client limits (`100000` bytes by default) and any lower session limit. The server counts each Claude character as one byte and estimates Codex bytes as `floor(tokens × 3.5)`.
 
 <div class="cfg-scope-line"><code>[output]</code> <code>[output.client]</code></div>
 
@@ -55,7 +59,7 @@ Click any inline badge in a table (such as `▸ Directory exclusions`) to expand
 | Key | Type | Allowed values | Default | Description |
 | --- | --- | --- | --- | --- |
 | `[output.search].max_bytes` | size | `>= 1` bytes, `"<int>b/kb/mb/gb"` | `"1mb"` (`1048576`) | Max response size for one `search` call |
-| `[output.read].max_bytes` | size | `>= 1` bytes, `"<int>b/kb/mb/gb"` | `"5mb"` (`5242880`) | Max size for `read` and callable-expanded `grep` |
+| `[output.read].max_bytes` | size | `>= 1` bytes, `"<int>b/kb/mb/gb"` | `"5mb"` (`5242880`) | Limit for `read`. For callable expansion, `grep` checks `output.grep.max_bytes`, `output.max_bytes`, then this key in each file, repository first |
 | `[output.read].is_outside_callers_enabled` | bool | `true`, `false` | `true` | Append outside callers and importers to `read view="source"` |
 | `[output.grep].max_bytes` | size | unset, `>= 1` bytes, `"<int>b/kb/mb/gb"` | `[output].max_bytes` | Max response size for `grep` |
 
@@ -100,6 +104,21 @@ powershell = ["Describe", "Context", "It"]
 
 </details>
 
+### Macros, events, and Rust targets
+
+<div class="cfg-scope-line"><code>[output.macro_expansion]</code> <code>[output.event_navigation]</code> <code>[analysis]</code></div>
+
+| Key | Type | Allowed values | Default | Description |
+| --- | --- | --- | --- | --- |
+| `[output.macro_expansion].is_enabled` | bool | `true`, `false` | `true` | Expand C/C++ and assembly macros with Clang or NASM |
+| `[output.macro_expansion].compilation_database` | string | Path to `compile_commands.json`, its directory, or `compile_flags.txt` | unset | If unset, search from the source directory up to the workspace root |
+| `[output.macro_expansion].clang_path` | string | Executable name or path | `"clang"` | Clang executable to run |
+| `[output.macro_expansion].clang_flags` | string array | `[]` or Clang arguments | `[]` | Append flags after the build settings |
+| `[output.event_navigation].is_enabled` | bool | `true`, `false` | `true` | Analyze event publishers, subscribers, and source routes |
+| `[output.event_navigation].use_builtin_rules` | bool | `true`, `false` | `true` | Apply built-in rules in addition to custom rules |
+| `[output.event_navigation].rules` | inline-table array | Up to 64 [custom rules](#macro-expansion-and-event-rules) | `[]` | Each rule needs a unique ID and a unique combination of language, module, symbol, and method |
+| `[analysis].target_os` | string | Lowercase ASCII letters, digits, `_`, or `""` | unset | Evaluate Rust `cfg(target_os)` for this OS. `""` clears the inherited target; the server does not infer the host OS |
+
 <details class="cfg-details" id="macro-expansion-and-event-rules">
 <summary>C/C++/assembly macro expansion and event-bus rules (`[output.macro_expansion]`, `[output.event_navigation]`)</summary>
 
@@ -137,14 +156,14 @@ rules = [
 <details class="cfg-details" id="credential-redaction">
 <summary>Custom regex and exception rules (`[output.redact]`)</summary>
 
-Rule IDs in `rules` must start with `custom.`. An optional `(?P<secret>...)` capture group masks only the captured portion. See [PII Redaction](/configuration/pii-redaction/) for all 90 built-in types and masking examples.
+Rule IDs must be unique and start with `custom.`. With `(?P<secret>...)`, the mask and exception both apply to the captured text, so the exception for `ACME_EXAMPLE` uses `EXAMPLE`. See [PII Redaction](/configuration/pii-redaction/) for all 90 built-in types and masking examples.
 
 ```toml
 [output.redact]
 pii_entities = ["EMAIL_ADDRESS", "CREDIT_CARD"]
 sensitive_fields = ["internalCredential"]
 rules = [{ id = "custom.acme", pattern = 'ACME_(?P<secret>[A-Z0-9]+)' }]
-exceptions = [{ rule_id = "custom.acme", value = "ACME_EXAMPLE" }]
+exceptions = [{ rule_id = "custom.acme", value = "EXAMPLE" }]
 ```
 
 </details>
@@ -171,7 +190,9 @@ exceptions = [{ rule_id = "custom.acme", value = "ACME_EXAMPLE" }]
 <details class="cfg-details" id="directory-exclusions">
 <summary>Default excluded directories and glob patterns (`[index.exclude].excluded_directories`)</summary>
 
-Default list: `[".idea", ".vscode", ".vs", "node_modules", ".yarn", "target", "dist", "build", "vendor"]`. Set `[]` to disable optional defaults. VCS directories and `.codemap` are always excluded.
+When neither file sets the key, the optional exclusions are `[".idea", ".vscode", ".vs", "node_modules", ".yarn", "target", "dist", "build", "vendor"]`. A newly generated repository config instead lists common directories and recursive globs for the project types it detects.
+
+`[]` clears the optional list. `find` and `grep` can bypass optional rules with `include_ignored: true`, but never traverse VCS directories, `.codemap`, `.codemap-index`, or the active index directory. Directory exclusions do not restrict a direct `read`.
 
 | Pattern | Matches |
 | --- | --- |
@@ -191,7 +212,7 @@ Default list: `[".idea", ".vscode", ".vs", "node_modules", ".yarn", "target", "d
 | --- | --- | --- | --- | --- |
 | `[output.jev].enabled` | bool | `true`, `false` | `false` | Enable the [Jev filter](#jev-filter) |
 | `[output.jev].scope` | string array | `[]` or subset of `"search"`, `"read"`, `"grep"` | `["search", "read", "grep"]` | Tools covered when Jev is enabled |
-| `[output.jev].model` | string | `"jev-1.14.0"` or `<maker>/<model>` ([Decision models](#openrouter-decision-models)) | `"jev-1.14.0"` | Decision model ID (`jev-*` for TypeSafe, `author/slug` for OpenRouter) |
+| `[output.jev].model` | string | `jev-<version>` or `<author>/<slug>` ([Decision models](#openrouter-decision-models)) | `"jev-1.14.0"` | Use a TypeSafe version or a pinned OpenRouter model ID, not an alias |
 | `[output.jev].timeout_ms` | integer (ms) | `1`–`604800000` (max 7 days) | `45000` | Per-call Jev timeout |
 | `[output.jev].max_in_flight_requests` | integer | `1`–`8` | `8` | Max concurrent HTTP requests per Jev call |
 | `[output.jev].request_spacing_ms` | integer (ms) | `100`–`604800000` | `100` | Minimum delay between Jev batch requests |
@@ -202,15 +223,21 @@ Default list: `[".idea", ".vscode", ".vs", "node_modules", ".yarn", "target", "d
 <details class="cfg-details" id="jev-filter">
 <summary>Jev `auth.toml` setup and 15 OpenRouter decision models</summary>
 
-Store the API key in `auth.toml` (or `TYPESAFE_API_KEY` / `OPENROUTER_API_KEY`) and enable `[output.jev]` in `config.toml`:
+Jev sends the task and candidate code to the selected provider. For TypeSafe (`[jev]`) or OpenRouter (`[openrouter]`), the server looks for the provider’s key in the repository `auth.toml`, then the global `auth.toml`, then `TYPESAFE_API_KEY` or `OPENROUTER_API_KEY`, respectively. Replace the placeholder for your provider:
 
 ```toml
-# .codemap/auth.toml
+# .codemap/auth.toml — TypeSafe
 [jev]
 api_key = "[REDACTED]"
+```
+
+```toml
+# .codemap/auth.toml — OpenRouter
 [openrouter]
 api_key = "[REDACTED]"
 ```
+
+In `config.toml`, use the TypeSafe version shown here or replace `model` with an OpenRouter ID from the table below:
 
 ```toml
 # .codemap/config.toml
@@ -219,6 +246,8 @@ enabled = true
 scope = ["search", "read", "grep"]
 model = "jev-1.14.0"
 ```
+
+When `enabled = true` and `scope` is not empty, pass the complete request as `task` to `initial_instructions` before the first filtered call and whenever the task changes. If the client does not list `task`, reconnect it. A missing task causes an error; missing credentials or a provider failure leave the output unfiltered.
 
 <div id="openrouter-decision-models" data-peek-block data-peek-title="OpenRouter decision models">
 
@@ -251,7 +280,7 @@ model = "jev-1.14.0"
 | `[global_instructions].enabled` | bool | `true`, `false` | `false` | Manage a one-line reminder in the client's global instructions file ([Global instructions](#global-instructions), global config only) |
 | `[related_terms].enabled` | bool | `true`, `false` | `false` | Enable the `synonyms` tool |
 | `[related_terms].dataset_path` | string | unset or non-empty file path | unset | Local sense dataset file path (skips first-use download) |
-| `[update].config_auto_update` | bool | `true`, `false` | `true` | Create missing repo `config.toml`/`auth.toml` templates on `mcp` startup |
+| `[update].config_auto_update` | bool | `true`, `false` | `true` | On `mcp` startup, create missing repository `config.toml` and `auth.toml` files and migrate the config. Skip both steps if `[index].mode` is `"off"` or if it is `"auto"` outside a repository |
 
 <details class="cfg-details" id="global-instructions">
 <summary>Client global instruction file paths (`[global_instructions].enabled`)</summary>
@@ -269,7 +298,7 @@ Start a new agent session after changing `[global_instructions].enabled`:
 
 ## Output differences by option
 
-On `grafana/grafana`, each card places the **default output** on the left and the **modified output** on the right. Combine multiple options interactively in the [Playground](/playground/).
+These examples based on `grafana/grafana` compare the default output with the result of changing one or more options. Try combinations in the [Playground](/playground/).
 
 <div class="cfg-diff-list">
 
@@ -367,7 +396,7 @@ authHeader := "Bearer [REDACTED]"
 adminPassword := "*****"
 dsn := "postgres://grafana:********@10.24.8.15:5432/grafana"
 webhookSigningKey := "whsec_live_98a7bc65d4ef3210"
-serviceToken := "glsa_8Kp2Lm9Qx4Vz7Rn1Yt6Bc3Df"
+serviceRef := "glsa_8Kp2Lm9Qx4Vz7Rn1Yt6Bc3Df"
 fromAddr := "alerts@grafana.example.com"
 ```
 
@@ -379,7 +408,7 @@ authHeader := "Bearer [REDACTED]"
 adminPassword := "*****"
 dsn := "postgres://grafana:********@[REDACTED]:5432/grafana"
 webhookSigningKey := "[REDACTED]"
-serviceToken := "glsa_[REDACTED]"
+serviceRef := "glsa_[REDACTED]"
 fromAddr := "[REDACTED]"
 ```
 
@@ -396,6 +425,9 @@ fromAddr := "[REDACTED]"
 
 ```json
 { "name": "initial_instructions", "arguments": { "task": "Trace how dashboard save returns a version mismatch error" } }
+```
+
+```json
 { "name": "search", "arguments": { "query": "DashboardServiceImpl SaveDashboard DeleteDashboard", "workspace_scope": "pkg" } }
 ```
 
@@ -433,7 +465,7 @@ fromAddr := "[REDACTED]"
 </ConfigDiffCard>
 
 <ConfigDiffCard
-    title="6. Duplicate folding"
+    title="6. Duplicate folding (MCP argument, not a config key)"
     keys={["include_seen"]}
     defaultLabel="Default (include_seen: false or omitted)"
     changedLabel="Changed (include_seen: true)"
@@ -463,7 +495,7 @@ fromAddr := "[REDACTED]"
 Older keys remain accepted; when both appear in the same file, the current key takes precedence.
 
 <details class="cfg-details">
-<summary>Show all 17 legacy key mappings</summary>
+<summary>Common legacy key mappings</summary>
 
 | Legacy key | Current key |
 | --- | --- |
@@ -471,6 +503,8 @@ Older keys remain accepted; when both appear in the same file, the current key t
 | `search.search_detail_byte_cap` | `output.search.max_bytes` |
 | `tool_output.read_output_byte_cap` | `output.read.max_bytes` |
 | `caller_context.caller_context_default` | `output.context.is_enabled` |
+| `index.index_mode` | `index.mode` |
+| `index.index_auto_max_files` | `index.auto_max_files` |
 | `index.index_path` | `index.path` |
 | `index.max_file_size` | `index.max_file_bytes` |
 | `refresh.watch` | `index.refresh.watch` |
@@ -484,6 +518,7 @@ Older keys remain accepted; when both appear in the same file, the current key t
 | `event_navigation.*` | `output.event_navigation.*` |
 | `analysis.macro_expansion.*` | `output.macro_expansion.*` |
 | `analysis.event_navigation.*` | `output.event_navigation.*` |
+| `analysis.jev.*` | `output.jev.*` |
 
 </details>
 

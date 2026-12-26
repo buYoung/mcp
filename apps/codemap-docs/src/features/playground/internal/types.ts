@@ -72,6 +72,7 @@ export interface PresetSpec {
 export interface PgUiLabels {
     docsLink: string;
     docsHref: string;
+    presetsLabel: string;
     presetDefault: string;
     presetJev: string;
     presetSecurity: string;
@@ -86,6 +87,7 @@ export interface PgUiLabels {
     collapseToml: string;
     defaultBadge: string;
     statusFmt: string;
+    categoriesLabel: string;
     catAll: string;
     catContext: string;
     catLimits: string;
@@ -93,6 +95,7 @@ export interface PgUiLabels {
     catJev: string;
     catIndex: string;
     filterPlaceholder: string;
+    tomlModeLabel: string;
     tomlChangedOnly: string;
     tomlFull: string;
     groupContext: string;
@@ -105,6 +108,7 @@ export interface PgUiLabels {
     lblEvents: string;
     lblOutsideCallers: string;
     lblIncludeSeen: string;
+    includeSeenKey: string;
     lblRedactMaster: string;
     lblPiiEntities: string;
     lblSensField: string;
@@ -123,11 +127,14 @@ export interface PgUiLabels {
     lblGlobalInst: string;
     outLabel: string;
     tabAll: string;
+    viewLabel: string;
     modeOutput: string;
     modeDiff: string;
     changedOnly: string;
     unchangedBadge: string;
     modifiedBadge: string;
+    lineAdded: string;
+    lineRemoved: string;
     noChangedTools: string;
     noFilterMatch: string;
 }

@@ -16,14 +16,14 @@ const { ui } = Astro.props;
         <div class="wb-toml-ctrls">
             <SegmentedControl
                 mode="button"
-                ariaLabel="TOML output mode"
+                ariaLabel={ui.tomlModeLabel}
                 dataAttr="data-toml-mode"
                 options={[
                     { value: "diff", label: ui.tomlChangedOnly, selected: true },
                     { value: "full", label: ui.tomlFull },
                 ]}
             />
-            <Button variant="secondary" size="sm" data-toml-expand aria-pressed="false">
+            <Button variant="secondary" size="sm" data-toml-expand aria-expanded="false" aria-controls="pg-toml-code">
                 {ui.expandToml}
             </Button>
             <CopyButton

@@ -12,15 +12,7 @@ interface Props {
     options: SegmentOption[];
 }
 
-const {
-    mode = "radio",
-    name = "",
-    labelledBy,
-    ariaLabel,
-    dataAttr,
-    mono = false,
-    options,
-} = Astro.props;
+const { mode = "radio", name = "", labelledBy, ariaLabel, dataAttr, mono = false, options } = Astro.props;
 ---
 
 {
@@ -35,7 +27,7 @@ const {
                 <label class="cm-seg__item">
                     <input
                         type="radio"
-                        class="cm-seg__input"
+                        class="cm-seg__input cm-visually-hidden"
                         name={name}
                         value={opt.value}
                         checked={opt.selected}

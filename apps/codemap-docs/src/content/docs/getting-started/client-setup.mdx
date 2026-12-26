@@ -5,7 +5,7 @@ description: Register codemap-search with Claude Code, Codex, pi, or OpenCode.
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Register `codemap-search mcp` in your client, then start the client inside the target repository.
+[Check the installed version](/getting-started/installation/#verify) first. Register `codemap-search mcp` in one client, then start that client from the repository root.
 
 ## Register with a client
 
@@ -46,7 +46,7 @@ Register `codemap-search mcp` in your client, then start the client inside the t
            ```
 
         2. Disable built-in MCP by adding `"-builtin:mcp"` to `extensions` in `~/.pi/agent/settings.json` (or turn off `mcp` under **Built-in** in `pi config`).
-        3. Add the server to `~/.pi/agent/mcp.json` or `.pi/mcp.json`:
+        3. Add the server to `~/.pi/agent/mcp.json` (global) or `.pi/mcp.json` (repository):
 
            ```json
            {
@@ -78,15 +78,17 @@ Register `codemap-search mcp` in your client, then start the client inside the t
 
 ## Verify
 
-1. Open a new session in the target repository and ask the agent to call `initial_instructions` or `find` to confirm the repository path.
-2. If indexing is warming up on first launch, wait for it to finish and ask the agent to run `search` on a known symbol.
+1. **Check the connection.** Open a new session in the repository. Choose a [supported source file](/usage/languages/) that contains a function. Ask the agent to locate it by name with `find` from `codemap-search`. A matching path relative to the repository root confirms the connection, even without an index.
+2. **Check the index.** Ask the agent to call `search` with the name of a function in that file. Look for the file path and function in the results. If the index is warming up, retry shortly. If it is unavailable, check the [indexing rules](/usage/languages/#excluded-files-and-indexing-limits).
 
-- **Binary not found**: Check terminal `PATH` in [Installation Troubleshooting](/getting-started/installation/#troubleshooting). For GUI clients that do not load `~/.zshrc` or `~/.bashrc`, set `command` to the full path from `which codemap-search` (`where.exe codemap-search` on Windows).
-- **Wrong directory indexed**: Start the client inside the target repository (`codemap-search` refuses to run in `~`).
+- **Binary not found**: [Check your PATH](/getting-started/installation/#troubleshooting). If a GUI client doesn't load your shell profile, use the full path from `which codemap-search` (`where.exe codemap-search` on Windows) as `command`. For OpenCode, replace only the first item in the `command` array.
+- **Wrong directory**: Restart the client in the repository root. The MCP server won't start in your home directory (`~`).
+
+See [MCP Tools](/usage/tools/) for request and response examples.
 
 ## Global instructions (optional)
 
-To automatically add a one-line `codemap-search` navigation reminder to your client's global instructions file (`CLAUDE.md` or `AGENTS.md`), add this to `~/.codemap/config.toml` and start a new session:
+To add a one-line `codemap-search` reminder to the client's `CLAUDE.md` or `AGENTS.md`, edit the **global** config (`$CODEMAP_HOME/config.toml`, default `~/.codemap/config.toml`) and start a new session:
 
 ```toml
 [global_instructions]

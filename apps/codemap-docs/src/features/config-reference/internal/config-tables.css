@@ -18,16 +18,30 @@
         display: block;
         overflow-x: auto;
         table-layout: auto;
+        container-type: inline-size;
+    }
+
+    .sl-markdown-content table.cfg-key-table > thead > tr > th {
+        min-inline-size: 8rem;
+    }
+
+    .sl-markdown-content table.cfg-key-table > thead > tr > th:is(:first-child, :last-child) {
+        min-inline-size: 12rem;
+    }
+
+    .sl-markdown-content table.cfg-key-table > thead > tr > th:nth-child(2) {
+        min-inline-size: 6rem;
     }
 }
 
-.sl-markdown-content table.cfg-key-table td,
-.sl-markdown-content details.cfg-details td {
+.sl-markdown-content table.cfg-key-table :is(th, td),
+.sl-markdown-content details.cfg-details :is(th, td) {
     overflow-wrap: break-word;
 }
 
 .sl-markdown-content table.cfg-key-table code,
-.sl-markdown-content details.cfg-details table code {
+.sl-markdown-content details.cfg-details table code,
+.sl-markdown-content details.cfg-details > summary code {
     overflow-wrap: anywhere;
     word-break: normal;
 }
@@ -38,24 +52,19 @@
     table-layout: fixed;
 }
 
-.sl-markdown-content table.cfg-key-table th:nth-child(1),
-.sl-markdown-content table.cfg-key-table td:nth-child(1) {
+.sl-markdown-content table.cfg-key-table > thead > tr > th:first-child {
     inline-size: 26%;
 }
 
-.sl-markdown-content table.cfg-key-table th:nth-child(2),
-.sl-markdown-content table.cfg-key-table td:nth-child(2) {
+.sl-markdown-content table.cfg-key-table > thead > tr > th:nth-child(2) {
     inline-size: 9%;
-    white-space: nowrap;
 }
 
-.sl-markdown-content table.cfg-key-table th:nth-child(3),
-.sl-markdown-content table.cfg-key-table td:nth-child(3) {
+.sl-markdown-content table.cfg-key-table > thead > tr > th:nth-child(3) {
     inline-size: 20%;
 }
 
-.sl-markdown-content table.cfg-key-table th:nth-child(4),
-.sl-markdown-content table.cfg-key-table td:nth-child(4) {
+.sl-markdown-content table.cfg-key-table > thead > tr > th:nth-child(4) {
     inline-size: 13%;
 }
 
@@ -76,9 +85,9 @@
 
 .sl-markdown-content details.cfg-details > summary {
     list-style: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
+    display: inline-block;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
     padding: 0.2rem 0.35rem 0.2rem 0;
     margin: 0;
     font-size: var(--sl-text-sm);
@@ -103,7 +112,7 @@
     display: inline-block;
     inline-size: auto;
     block-size: auto;
-    margin: 0;
+    margin-inline: 0 0.4rem;
     background: transparent;
     mask-image: none;
     -webkit-mask-image: none;
@@ -114,7 +123,7 @@
 }
 
 .sl-markdown-content details.cfg-details[open] > summary {
-    display: flex;
+    display: block;
     color: var(--cm-fg);
     font-weight: 600;
     padding-block-end: 0.45rem;

@@ -7,6 +7,16 @@
             "inputs": ["$TURBO_DEFAULT$", ".env*"],
             "outputs": ["dist/**"]
         },
+        "@buyong-mcp/codemap-docs#build": {
+            "dependsOn": ["^build"],
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                ".env*",
+                "$TURBO_ROOT$/apps/codemap-search/install.sh",
+                "$TURBO_ROOT$/apps/codemap-search/install.ps1"
+            ],
+            "outputs": ["dist/**"]
+        },
         "check-types": {
             "dependsOn": ["^check-types"]
         },

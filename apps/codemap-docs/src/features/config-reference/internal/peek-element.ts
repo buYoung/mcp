@@ -1,4 +1,4 @@
-import { extractPeekContent } from "./peek-extractor";
+import { extractPeekContent, findPeekTarget } from "./peek-extractor";
 
 interface PeekOptions {
     closeLabel: string;
@@ -7,6 +7,11 @@ interface PeekOptions {
     piiTitle: string;
     piiHref: string;
     piiTemplate: HTMLTemplateElement | null;
+}
+
+function openHashDetails(container: Element, hash: string): void {
+    const details = findPeekTarget(container, hash)?.closest("details");
+    if (details) details.open = true;
 }
 
 class CodemapConfigPeek extends HTMLElement {
@@ -20,18 +25,12 @@ class CodemapConfigPeek extends HTMLElement {
         this.#abort = controller;
         const { signal } = controller;
 
-        const container = this.closest(".sl-markdown-content");
+        const container = this.closest<HTMLElement>(".sl-markdown-content");
         if (!container) return;
 
-        const openHashDetails = () => {
-            if (!window.location.hash) return;
-            const id = decodeURIComponent(window.location.hash.slice(1));
-            const target = container.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
-            const details = target?.closest("details");
-            if (details) details.open = true;
-        };
-        openHashDetails();
-        window.addEventListener("hashchange", openHashDetails, { signal });
+        const onHashChange = () => openHashDetails(container, window.location.hash);
+        onHashChange();
+        window.addEventListener("hashchange", onHashChange, { signal });
 
         const opts: PeekOptions = {
             closeLabel: this.dataset.closeLabel ?? "Close (Esc)",
@@ -90,10 +89,21 @@ class CodemapConfigPeek extends HTMLElement {
             }
         }
 
-        document.addEventListener(
+        const updateTableFocus = () => {
+            for (const table of keyTables) {
+                if (table.scrollWidth > table.clientWidth) table.tabIndex = 0;
+                else table.removeAttribute("tabindex");
+            }
+        };
+        updateTableFocus();
+        window.addEventListener("resize", updateTableFocus, { signal });
+
+        container.addEventListener(
             "keydown",
             (event) => {
-                if (event.key === "Escape" && this.#activeBtn) {
+                if (event.key !== "Escape" || event.defaultPrevented || !this.#activeBtn) return;
+                const target = event.target;
+                if (target === this.#activeBtn || (target instanceof Node && this.#activePeekRow?.contains(target))) {
                     event.preventDefault();
                     this.#closePeek(true);
                 }
@@ -137,6 +147,7 @@ class CodemapConfigPeek extends HTMLElement {
         td.className = "codemap-peek-cell";
 
         const panel = document.createElement("div");
+        panel.id = "codemap-peek-panel";
         panel.className = "codemap-peek-panel";
 
         const bar = document.createElement("div");
@@ -155,10 +166,7 @@ class CodemapConfigPeek extends HTMLElement {
         navLink.textContent = kind === "pii" ? opts.openPageLabel : opts.jumpLabel;
         if (kind !== "pii") {
             navLink.addEventListener("click", () => {
-                const id = decodeURIComponent(href.slice(1));
-                const target = container.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
-                const details = target?.closest("details");
-                if (details) details.open = true;
+                openHashDetails(container, href);
                 this.#closePeek(false);
             });
         }
@@ -176,6 +184,9 @@ class CodemapConfigPeek extends HTMLElement {
 
         const body = document.createElement("div");
         body.className = "codemap-peek-body cm-scroll-pane";
+        body.tabIndex = 0;
+        body.setAttribute("role", "region");
+        body.setAttribute("aria-label", title);
         body.append(bodyFrag);
 
         panel.append(bar, body);
@@ -185,6 +196,7 @@ class CodemapConfigPeek extends HTMLElement {
         row.classList.add("has-open-peek");
         row.after(peekTr);
 
+        btn.setAttribute("aria-controls", panel.id);
         btn.setAttribute("aria-expanded", "true");
         this.#activeBtn = btn;
         this.#activePeekRow = peekTr;
@@ -193,6 +205,7 @@ class CodemapConfigPeek extends HTMLElement {
     #closePeek(restoreFocus: boolean): void {
         const prevBtn = this.#activeBtn;
         if (prevBtn) {
+            prevBtn.removeAttribute("aria-controls");
             prevBtn.setAttribute("aria-expanded", "false");
             prevBtn.closest("tr")?.classList.remove("has-open-peek");
         }

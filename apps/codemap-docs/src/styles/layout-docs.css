@@ -2,7 +2,12 @@
 html:not([data-has-sidebar]) {
     --sl-content-width: 100%;
     --sl-sidebar-width: 13.5rem;
-    --sl-content-pad-x: 2rem;
+}
+
+@media (min-width: 58rem) {
+    :root {
+        --sl-content-pad-x: 2rem;
+    }
 }
 
 .lg\:sl-flex {
@@ -13,10 +18,6 @@ html:not([data-has-sidebar]) {
     min-inline-size: 0;
 }
 
-.content-panel {
-    padding-inline: max(24px, var(--sl-content-pad-x));
-}
-
 .sidebar-content a[aria-current="page"],
 .sidebar-content a[aria-current="page"]:is(:hover, :focus) {
     background-color: var(--cm-sidebar-active-bg);
@@ -24,6 +25,11 @@ html:not([data-has-sidebar]) {
     font-weight: 600;
     box-shadow: inset 2px 0 0 var(--cm-sidebar-active-fg);
     border-radius: 0 var(--cm-radius-sm) var(--cm-radius-sm) 0;
+}
+
+.sl-markdown-content > p,
+.sl-markdown-content > :is(ol, ul) > li:not(:has(pre, table, .not-content)) {
+    max-inline-size: 85ch;
 }
 
 .sl-markdown-content :not(pre) > code:not(:where(.expressive-code *, .not-content *)) {
@@ -66,11 +72,41 @@ html:not([data-has-sidebar]) {
 
 starlight-theme-select select,
 starlight-lang-select select {
-    appearance: none;
-    white-space: nowrap;
+    inline-size: auto;
 }
 
-/* Overrides Starlight's inline --sl-select-width: 6.25em so Korean theme labels stay single-line */
-starlight-theme-select select {
-    inline-size: 8.75rem;
+@media (50rem <= width < 58rem) {
+    site-search [data-open-modal] > kbd {
+        display: none;
+    }
+}
+
+@media screen and (width < 50rem) {
+    html:has(codemap-config-playground) .right-group {
+        display: flex;
+    }
+
+    html:has(codemap-config-playground) .social-icons {
+        display: none;
+    }
+}
+
+@media screen and (width < 32rem) {
+    starlight-tabs [role="tab"] {
+        padding-inline: var(--cm-px-xs);
+    }
+
+    html:has(codemap-config-playground) {
+        --sl-nav-height: 7rem;
+    }
+
+    html:has(codemap-config-playground) header > .header {
+        flex-wrap: wrap;
+        row-gap: 0;
+    }
+
+    html:has(codemap-config-playground) .right-group {
+        flex-basis: 100%;
+        justify-content: space-between;
+    }
 }

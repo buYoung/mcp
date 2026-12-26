@@ -1,10 +1,9 @@
 .cm-tabs {
     display: flex;
     flex: 1 1 auto;
+    flex-wrap: wrap;
     min-inline-size: 0;
-    overflow-x: auto;
     gap: 0.125rem;
-    scrollbar-width: none;
 }
 
 .cm-tabs__tab {
@@ -15,7 +14,7 @@
     gap: var(--cm-gap-xs);
     min-block-size: var(--cm-tabbar-h);
     min-inline-size: var(--cm-h-sm);
-    padding-inline: var(--cm-px-sm);
+    padding-inline: var(--cm-gap-xs);
     border: 0;
     background: transparent;
     color: var(--cm-fg-muted);

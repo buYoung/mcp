@@ -1,43 +1,43 @@
 ---
 title: MCP Tools
-description: Per-tool usage examples on grafana/grafana.
+description: Choose an MCP tool for file lookup, symbol search, source reading, or usage analysis.
 ---
 
 ## Tools summary
 
 | Tool | Use | Main arguments |
 |---|---|---|
-| `initial_instructions` | Load navigation guidance and monorepo scopes | `task` (when [Jev filter](/configuration/#jev-filter) is enabled) |
-| `search` | Search symbols, docstrings, and literals with BM25 | `query`, `workspace_scope`, `language_hint`, `extension_hint`, `caller_context`, `include_seen` |
-| `find` | Find files or directories by glob or basename regex (newest first) | `pattern`, `path`, `include_ignored`, `entry_type`, `max_depth`, `pattern_type` |
-| `grep` | Search live files with a regex | `pattern`, `path`, `glob`, `output_mode`, `view`, `expand` |
-| `read` | Read live file windows or list declarations | `file_path`, `offset`, `limit`, `ranges`, `view`, `expand`, `include_seen` |
-| `analyze` | Inspect index size or recorded reading activity as JSON | `target`, `limit`, `offset`, `sort`, `filter`, `view`, `days`, `tool` |
-| `synonyms` (opt-in) | Look up related English code terms and synonyms | `terms` (`1–16` words or short technical phrases) |
+| [`initial_instructions`](#initial_instructions) | Get navigation guidance and monorepo scopes | `task` (required only when [Jev](/configuration/#jev-filter) is enabled and `scope` is nonempty) |
+| [`search`](#search) | Rank indexed symbols, docstrings, and literals with BM25 | `query`, `workspace_scope`, `language_hint`, `extension_hint`, `caller_context`, `include_seen` |
+| [`find`](#find) | Match file or directory paths, newest first | `pattern`, `path`, `include_ignored`, `entry_type`, `max_depth`, `pattern_type` |
+| [`grep`](#grep) | Match text in files on disk with a regex | `pattern`, `path`, `glob`, `output_mode`, `view`, `expand` |
+| [`read`](#read) | Read source lines or list declarations | `file_path`, `offset`, `limit`, `ranges`, `view`, `expand`, `include_seen` |
+| [`analyze`](#analyze) | Inspect index size or reading activity as JSON | `target`, `limit`, `offset`, `sort`, `filter`, `view`, `days`, `tool` |
+| [`synonyms`](#synonyms) (opt-in) | Find related English terms | `terms` (1–16 words or short technical phrases) |
 
-See [Output differences by option](/configuration/#output-differences-by-option) and the [Configuration Playground](/playground/) to inspect how `config.toml` settings change tool responses.
+Compare [output by setting](/configuration/#output-differences-by-option) or preview sample responses in the [Configuration Playground](/playground/).
 
 ## Tool examples (`grafana/grafana`)
 
+Each request shows the `params` object for MCP `tools/call`. Responses are excerpts. For another repository, replace the paths and symbols with your own.
+
 ### `initial_instructions`
 
-Call once at session start:
+Start a session with empty `arguments` by default. The tool schema lists `task` as a required argument only when `[output.jev]` has `enabled = true` and `scope` contains at least one tool. In that case, pass the full request as `arguments.task` and update it when the task changes.
 
 ```json
 { "name": "initial_instructions", "arguments": {} }
 ```
 
-```text
-The scope inventory below lists selectable scopes; call initial_instructions again only if it reports a warming indexer.
+In a monorepo, look for `Workspace Scopes` in the response. If the index is still warming up, you can use `find`, `grep`, and `read` right away.
 
-Selectable workspace_scope values:
-- pkg (11,420 files; Go)
-- public (9,810 files; TypeScript, SCSS)
-- packages/grafana-data (640 files; TypeScript)
-- packages/grafana-ui (1,510 files; TypeScript)
+```text
+Codemap is warming up (initial background indexing in progress). Retry shortly, or use find/grep/read for live results.
 ```
 
 ### `search`
+
+Use `query` to find a symbol or behavior. This example starts at the root of `grafana/grafana` and sets `workspace_scope` to `pkg`. Omit `workspace_scope` here to search the entire monorepo.
 
 ```json
 {
@@ -55,11 +55,6 @@ _Workspace scope: `pkg`. Pass `workspace_scope: "all"` for repo-wide search._
 # codemap-search
 
 ## 1. pkg/services/dashboards/service/dashboard_service.go
-- `method DashboardServiceImpl.SaveDashboard` (L142-178)
-  - _callers (approximate name scan):_
-    - `pkg/api/dashboard.go:318` (`HTTPServer.PostDashboard`)
-  - _calls (depth 1, approximate):_
-    - `buildSaveDashboardCommand` — `pkg/services/dashboards/service/dashboard_service.go:96`
 
 ### results
 ```
@@ -75,7 +70,7 @@ _Workspace scope: `pkg`. Pass `workspace_scope: "all"` for repo-wide search._
 
 ### `grep`
 
-Match exact identifiers, error names, or unsaved edits with a regex. Escape literal regex characters in `pattern`:
+Find an identifier, error name, or edit saved to disk. Escape regex metacharacters in `pattern` to match them literally.
 
 ```json
 {
@@ -101,6 +96,8 @@ Match exact identifiers, error names, or unsaved edits with a regex. Escape lite
 
 ### `find`
 
+Match paths with a glob or set `pattern_type` to `"regex"` to match basenames. By default, only files are returned.
+
 ```json
 {
   "name": "find",
@@ -118,7 +115,7 @@ pkg/services/dashboards/service/dashboard_service_test.go
 
 ### `read`
 
-Read a single window (`offset` + `limit`, or 1-based inclusive `start_line` + `end_line`), or batch up to 20 windows via `ranges`:
+For one window, use `file_path` with `offset` and `limit`, or `start_line` and `end_line` (1-based, inclusive). For up to 20 windows, use `ranges` instead of a top-level `file_path`. The response labels them `Range 1`, `Range 2`, and so on.
 
 ```json
 {
@@ -135,7 +132,7 @@ Read a single window (`offset` + `limit`, or 1-based inclusive `start_line` + `e
 
 ### `analyze`
 
-Pass `target: "index"` for index size or `target: "reads"` for recorded reading activity:
+Use `target: "index"` for index size or `target: "reads"` for [recorded reading activity](/usage/cli-and-analysis/). This request lists the two largest Go files by source size.
 
 ```json
 {
@@ -144,28 +141,31 @@ Pass `target: "index"` for index size or `target: "reads"` for recorded reading 
 }
 ```
 
+Read each array in `files.rows` in the order given by `files.columns`. This excerpt shows the columns and the offset for the next page:
+
 ```json
 {
   "target": "index",
   "status": "ok",
-  "summary": { "files": 11420, "symbols": 198430 },
-  "columns": ["path", "language", "stored", "size", "lines", "symbols"],
-  "rows": [
-    ["pkg/services/sqlstore/migrations/migrations.go", "go", 98210, 84210, 2140, 68],
-    ["pkg/api/api.go", "go", 61400, 52380, 1180, 12]
-  ]
+  "index_state": "ready",
+  "page": { "next_offset": 2 },
+  "files": {
+    "columns": [
+      "size_bytes", "lines", "symbols", "literals",
+      "max_literal_bytes", "stored_json_bytes", "state", "path"
+    ]
+  }
 }
 ```
 
 ### `synonyms`
 
-`synonyms` requires `[related_terms].enabled = true` in `.codemap/config.toml`. Pass single words or single-concept phrases (`"rate limit"`), and split compound identifiers into core words (`DashboardQuota` → `["dashboard", "quota"]`):
+In `.codemap/config.toml`, set `enabled = true` under `[related_terms]`. Split compound identifiers such as `DashboardQuota` into `["dashboard", "quota"]`. Keep a phrase like `"rate limit"` together when it names one concept.
 
 ```json
 { "name": "synonyms", "arguments": { "terms": ["quota"] } }
 ```
 
-```markdown
-### Resource Allocation ("quota")
+```text
 Direct (showing 3 of 3; 3 in code): "allowance", "limit", "threshold"
 ```

@@ -2,11 +2,13 @@
     position: relative;
     display: flex;
     align-items: center;
+    min-inline-size: 0;
     inline-size: 100%;
 }
 
 .cm-select {
     appearance: none;
+    min-inline-size: 0;
     inline-size: 100%;
     min-block-size: var(--cm-h-md);
     padding-inline: var(--cm-px-sm) 2rem;

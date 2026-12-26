@@ -1,6 +1,6 @@
 .wb-insp-bar {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--cm-gap-md);
@@ -13,7 +13,6 @@
 
 @media (max-width: 68rem) {
     .wb-insp-bar {
-        flex-wrap: wrap;
         padding-block: 0.25rem;
     }
 }
@@ -26,6 +25,7 @@
 }
 
 .wb-stream {
+    scroll-margin-block-start: var(--sl-nav-height);
     flex: 1 1 auto;
     min-block-size: 0;
     display: flex;
@@ -75,6 +75,7 @@
 
 .wb-panel-left,
 .wb-panel-right {
+    min-inline-size: 0;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -93,12 +94,14 @@
 }
 
 .wb-params {
+    min-inline-size: 0;
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;
 }
 
 .wb-param {
+    overflow-wrap: anywhere;
     padding: 0.1rem 0.42rem;
     border: 1px solid var(--cm-border-subtle);
     border-radius: var(--cm-radius-xs);

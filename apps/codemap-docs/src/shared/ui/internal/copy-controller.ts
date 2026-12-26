@@ -9,29 +9,18 @@ export function bindCopyButtons(root: HTMLElement, targetSelector: string, messa
     if (buttons.length === 0 || !targetEl) return;
 
     const timers = new WeakMap<HTMLElement, number>();
-    let lastAnnouncement = "";
 
     const report = (button: HTMLButtonElement, ok: boolean) => {
         const tip = button.nextElementSibling as HTMLElement | null;
         if (!tip) return;
 
-        const prev = timers.get(button);
-        if (prev) window.clearTimeout(prev);
+        window.clearTimeout(timers.get(button));
+        button.toggleAttribute("data-copied", ok);
+        button.toggleAttribute("data-failed", !ok);
 
-        button.removeAttribute("data-copied");
-        button.removeAttribute("data-failed");
-
-        let message = ok ? messages.copied : messages.failed;
-        /* Appending NBSP ensures VoiceOver re-announces identical consecutive status strings */
-        if (message === lastAnnouncement) message += "\u00A0";
-        lastAnnouncement = message;
-
-        tip.textContent = "";
-        void button.offsetWidth;
-        button.setAttribute(ok ? "data-copied" : "data-failed", "");
-        requestAnimationFrame(() => {
-            tip.textContent = message;
-        });
+        const message = ok ? messages.copied : messages.failed;
+        // Alternate a trailing NBSP so VoiceOver re-announces repeated feedback.
+        tip.textContent = tip.textContent === message ? `${message}\u00A0` : message;
 
         timers.set(
             button,

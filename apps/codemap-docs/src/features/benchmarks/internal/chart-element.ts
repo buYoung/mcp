@@ -11,8 +11,7 @@ function chooseTokenScale(maxTokVal: number): { ceil: number; ticks: number[] } 
 class CodemapLineChart extends HTMLElement {
     #abort: AbortController | null = null;
     #hiddenSeries = new Set<string>();
-    #focusSeries: string | null = null;
-    #activeEnv: { panel: "acc" | "tok"; idx: number } | null = null;
+    #activeEnv: { card: HTMLElement; band: HTMLButtonElement; panel: "acc" | "tok"; idx: number } | null = null;
 
     connectedCallback(): void {
         this.#abort?.abort();
@@ -24,7 +23,13 @@ class CodemapLineChart extends HTMLElement {
         if (!raw) return;
         const data = JSON.parse(raw) as BenchmarkPayload;
 
-        const buttons = Array.from(this.querySelectorAll<HTMLButtonElement>("[data-series-btn]"));
+        let hoveredSeries: string | undefined;
+        const syncHighlight = () => {
+            const focused = this.querySelector<HTMLButtonElement>("[data-series-btn]:focus-visible");
+            const id = hoveredSeries ?? focused?.dataset.seriesBtn;
+            this.#syncHighlight(id && !this.#hiddenSeries.has(id) ? id : undefined);
+        };
+        const buttons = this.querySelectorAll<HTMLButtonElement>("[data-series-btn]");
         for (const btn of buttons) {
             const id = btn.dataset.seriesBtn ?? "";
             btn.addEventListener(
@@ -37,28 +42,45 @@ class CodemapLineChart extends HTMLElement {
                     }
                     btn.setAttribute("aria-pressed", String(!this.#hiddenSeries.has(id)));
                     this.#syncVisibility(data);
+                    syncHighlight();
                 },
                 { signal },
             );
             btn.addEventListener(
                 "pointerenter",
-                () => {
-                    if (!this.#hiddenSeries.has(id)) {
-                        this.#focusSeries = id;
-                        this.#syncHighlight();
-                    }
+                (event) => {
+                    if (event.pointerType === "touch") return;
+                    hoveredSeries = id;
+                    syncHighlight();
                 },
                 { signal },
             );
             btn.addEventListener(
                 "pointerleave",
                 () => {
-                    this.#focusSeries = null;
-                    this.#syncHighlight();
+                    hoveredSeries = undefined;
+                    syncHighlight();
                 },
                 { signal },
             );
+            btn.addEventListener("focus", syncHighlight, { signal });
+            btn.addEventListener("blur", syncHighlight, { signal });
         }
+
+        this.ownerDocument.addEventListener(
+            "pointerdown",
+            (event) => {
+                if (this.#activeEnv && event.target !== this.#activeEnv.band) this.#clearTooltip();
+            },
+            { signal },
+        );
+        this.ownerDocument.addEventListener(
+            "keydown",
+            (event) => {
+                if (event.key === "Escape") this.#clearTooltip();
+            },
+            { signal },
+        );
 
         for (const panelName of ["acc", "tok"] as const) {
             const card = this.querySelector<HTMLElement>(`[data-chart-panel="${panelName}"]`);
@@ -67,25 +89,38 @@ class CodemapLineChart extends HTMLElement {
             for (const band of bands) {
                 const idx = Number(band.dataset.envBand ?? "0");
                 const show = () => {
-                    this.#activeEnv = { panel: panelName, idx };
-                    this.#renderTooltip(data, card, panelName, idx);
+                    if (this.#activeEnv?.band === band) return;
+                    this.#clearTooltip();
+                    this.#activeEnv = { card, band, panel: panelName, idx };
+                    this.#renderTooltip(data);
                 };
                 const hide = () => {
-                    if (this.#activeEnv?.panel === panelName && this.#activeEnv.idx === idx) {
-                        this.#activeEnv = null;
-                        this.#clearTooltip(card);
-                    }
+                    if (this.#activeEnv?.band === band) this.#clearTooltip();
                 };
-                band.addEventListener("pointerenter", show, { signal });
+                band.addEventListener(
+                    "pointerenter",
+                    (event) => {
+                        if (event.pointerType !== "touch") show();
+                    },
+                    { signal },
+                );
+                band.addEventListener(
+                    "pointerleave",
+                    (event) => {
+                        if (event.pointerType !== "touch" && !band.matches(":focus-visible")) hide();
+                    },
+                    { signal },
+                );
                 band.addEventListener("focus", show, { signal });
-                band.addEventListener("pointerleave", hide, { signal });
+                band.addEventListener("click", show, { signal });
                 band.addEventListener("blur", hide, { signal });
                 band.addEventListener(
                     "keydown",
                     (event: KeyboardEvent) => {
-                        if (event.key === "Escape") {
-                            hide();
-                        } else if (event.key === "ArrowRight" && idx < bands.length - 1) {
+                        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+                            return;
+
+                        if (event.key === "ArrowRight" && idx < bands.length - 1) {
                             event.preventDefault();
                             bands[idx + 1]?.focus();
                         } else if (event.key === "ArrowLeft" && idx > 0) {
@@ -102,14 +137,15 @@ class CodemapLineChart extends HTMLElement {
     disconnectedCallback(): void {
         this.#abort?.abort();
         this.#abort = null;
+        this.#clearTooltip();
+        this.#syncHighlight();
     }
 
-    #syncHighlight(): void {
+    #syncHighlight(focusedId?: string): void {
         for (const group of this.querySelectorAll<SVGGElement>(".series-group")) {
-            const id = group.dataset.seriesId ?? "";
-            const dimmed = this.#focusSeries !== null && this.#focusSeries !== id;
-            group.classList.toggle("is-dimmed", dimmed);
-            group.classList.toggle("is-focused", this.#focusSeries === id);
+            const id = group.dataset.seriesId;
+            group.classList.toggle("is-dimmed", focusedId !== undefined && focusedId !== id);
+            group.classList.toggle("is-focused", focusedId === id);
         }
     }
 
@@ -170,15 +206,12 @@ class CodemapLineChart extends HTMLElement {
             }
         }
 
-        if (this.#activeEnv) {
-            const card = this.querySelector<HTMLElement>(`[data-chart-panel="${this.#activeEnv.panel}"]`);
-            if (card) {
-                this.#renderTooltip(data, card, this.#activeEnv.panel, this.#activeEnv.idx);
-            }
-        }
+        this.#renderTooltip(data);
     }
 
-    #renderTooltip(data: BenchmarkPayload, card: HTMLElement, panelName: "acc" | "tok", idx: number): void {
+    #renderTooltip(data: BenchmarkPayload): void {
+        if (!this.#activeEnv) return;
+        const { card, band, panel: panelName, idx } = this.#activeEnv;
         const line = card.querySelector<SVGLineElement>("[data-hover-line]");
         const tip = card.querySelector<HTMLElement>("[data-tooltip]");
         if (!line || !tip) return;
@@ -245,9 +278,14 @@ class CodemapLineChart extends HTMLElement {
         tip.classList.toggle("align-center", !alignLeft && !alignRight);
         tip.classList.toggle("align-left", alignLeft);
         tip.hidden = false;
+        band.setAttribute("aria-describedby", tip.id);
     }
 
-    #clearTooltip(card: HTMLElement): void {
+    #clearTooltip(): void {
+        if (!this.#activeEnv) return;
+        const { band, card } = this.#activeEnv;
+        this.#activeEnv = null;
+        band.removeAttribute("aria-describedby");
         const line = card.querySelector<SVGLineElement>("[data-hover-line]");
         const tip = card.querySelector<HTMLElement>("[data-tooltip]");
         line?.classList.remove("is-visible");

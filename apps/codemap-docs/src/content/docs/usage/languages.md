@@ -3,6 +3,8 @@ title: Supported Languages & Indexing
 description: Supported programming languages, data and markup formats, optional language groups, excluded files, and indexing limits.
 ---
 
+The index powers `search`. To look up a file that isn't indexed, use [find, grep, or read](/usage/tools/) on disk.
+
 ## Programming languages
 
 | Language | Extensions |
@@ -46,7 +48,12 @@ JSON5 and SCSS are not indexed.
 
 ## Optional language groups
 
-Set a key to `true` under `[index.language_support]` in `.codemap/config.toml` to index that group (all default to `false`). `find`, `grep`, and `read` work regardless of these settings.
+These groups are off by default. To include Markdown and MDX in the index, set the document key to `true` in `.codemap/config.toml`:
+
+```toml
+[index.language_support]
+is_document_support_enabled = true
+```
 
 | Key | Extensions / filenames |
 |---|---|
@@ -62,17 +69,26 @@ The following extensions and patterns are always skipped during indexing:
 
 | Category | Extensions / patterns |
 |---|---|
-| Plain text | `.txt` |
+| Plain text | `.txt` except `CMakeLists.txt` (optional build group) |
 | Credentials | `auth.toml` |
 | Lockfiles | `*.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `poetry.lock`, `Pipfile.lock` |
 | Source maps | `*.map` |
 | Minified files | `*.min.js`, `*.min.mjs`, `*.min.cjs`, `*.min.css`, `*.min.html` |
 | Bundles | `*.bundle.js`, `*.bundle.mjs`, `*.bundle.cjs`, `*.bundle.css` |
 
-- `.gitignore`, global gitignore, and `.git/info/exclude` (when `[index.exclude].use_git_exclude = true`, the default) are respected automatically. Use `.codemapignore` (gitignore syntax) only for extra paths tracked by Git that you still want `codemap-search` to skip. Pass `include_ignored: true` in `find` or `grep` to query ignored files.
-- By default (`[index].mode = "auto"`), `codemap-search` automatically indexes repositories (`.git`, `.hg`, `.jj`) with up to `50,000` indexable files. For larger repositories, set `[index].mode = "on"` in `.codemap/config.toml`.
-- Files larger than `[index].max_file_bytes` (default `1 MiB`) are skipped during indexing.
-- Run with `RUST_LOG=debug` to write verbose diagnostics to `stderr`:
+**Directory exclusions.** Without an `excluded_directories` setting, the server uses a built-in list. When it creates `.codemap/config.toml`, it writes [directory patterns](/configuration/#directory-exclusions) based on the projects it detects. A configured list replaces the built-in list.
+
+**Ignore files.** The server respects `.gitignore`, global gitignore, and by default `.git/info/exclude` (`use_git_exclude = true` under `[index.exclude]`). To skip additional paths, add Git-style patterns to `.codemapignore` in the repository root.
+
+For `find` and `grep`, `include_ignored: true` bypasses those exclusions. Even with that option or an empty directory list, walks still skip VCS internals, `.codemap`, `.codemap-index`, and the configured index directory.
+
+**MCP indexing limits.** In `.codemap/config.toml`, the `[index]` settings control when and what the server indexes:
+
+- `mode = "auto"` requires a Git, Mercurial, or Jujutsu repository (`.git`, `.hg`, `.jj`). The server can load an existing index at startup. Otherwise, the first index-backed request triggers the size check and initial indexing.
+- `auto_max_files` defaults to `50,000` indexable files. If the repository exceeds the limit, raise it or set `mode = "on"` and restart the server. With `mode = "off"`, `find`, `grep`, and `read` still work.
+- Files larger than `max_file_bytes` (default `1 MiB`) are not indexed.
+
+To send detailed diagnostics to `stderr` in a POSIX shell:
 
 ```sh
 RUST_LOG=debug codemap-search mcp

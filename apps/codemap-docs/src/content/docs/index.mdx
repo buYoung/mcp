@@ -3,53 +3,67 @@ title: codemap-search
 description: Standalone Rust MCP stdio server and CLI for mapping repositories, BM25 symbol search, and live source reading.
 ---
 
-import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+import { CardGrid, LinkCard, TabItem, Tabs } from "@astrojs/starlight/components";
 
-`codemap-search` maps repositories, searches symbols with BM25, and reads live source files over MCP stdio or the CLI.
+Use `codemap-search` to map a repository, find a symbol, and read its source. Run it in your terminal or connect your coding agent over MCP stdio.
 
 ## Quick Start
 
 ### 1. Install
 
-macOS / Linux:
+<Tabs>
+    <TabItem label="macOS / Linux">
+        ```sh
+        curl -fsSL https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.sh | sh
+        ```
+    </TabItem>
+    <TabItem label="Windows">
+        Run in PowerShell or Command Prompt (`cmd.exe`):
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.sh | sh
-```
+        ```powershell
+        powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.ps1 | iex"
+        ```
+    </TabItem>
+    <TabItem label="Cargo">
+        ```sh
+        cargo install codemap-search
+        ```
+    </TabItem>
+</Tabs>
 
-Windows (CMD / PowerShell):
-
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.ps1 | iex"
-```
-
-Cargo (crates.io):
-
-```sh
-cargo install codemap-search
-```
-
-Verify the binary:
+In a new terminal, check that this prints `codemap-search` and a version number:
 
 ```sh
 codemap-search --version
 ```
 
+If the command isn't found, [check your PATH](/getting-started/installation/#troubleshooting).
+
 ### 2. Connect or run
 
-Run commands from the terminal ([CLI Usage](/usage/cli-and-analysis/)) or set up an [MCP Connection](/getting-started/client-setup/) in your client:
+<Tabs>
+    <TabItem label="Claude Code">
+        ```sh
+        claude mcp add --scope user codemap-search -- codemap-search mcp
+        ```
+    </TabItem>
+    <TabItem label="Codex">
+        ```sh
+        codex mcp add codemap-search -- codemap-search mcp
+        ```
+    </TabItem>
+    <TabItem label="CLI">
+        Run this from the repository root. `Root Codemap Overview` shows file and symbol counts.
 
-Claude Code:
+        ```sh
+        codemap-search codemap
+        ```
 
-```sh
-claude mcp add --scope user codemap-search -- codemap-search mcp
-```
+        [Index and search from the CLI](/usage/cli-and-analysis/)
+    </TabItem>
+</Tabs>
 
-Codex:
-
-```sh
-codex mcp add codemap-search -- codemap-search mcp
-```
+For MCP, open a new session in the repository. Ask your agent to locate a known source file with `find` from `codemap-search`. Check that the path matches. See [MCP Client Setup](/getting-started/client-setup/) for pi, OpenCode, and connection checks.
 
 ## Documentation
 
@@ -66,8 +80,13 @@ codex mcp add codemap-search -- codemap-search mcp
     />
     <LinkCard
         title="MCP Tools"
-        description="Per-tool request and output examples on grafana/grafana."
+        description="Choose a tool and try example requests on grafana/grafana."
         href="/usage/tools/"
+    />
+    <LinkCard
+        title="Supported Languages & Indexing"
+        description="Check file extensions, exclusions, and automatic indexing limits."
+        href="/usage/languages/"
     />
     <LinkCard
         title="CLI & Analysis"
@@ -81,7 +100,7 @@ codex mcp add codemap-search -- codemap-search mcp
     />
     <LinkCard
         title="Configuration Playground"
-        description="Toggle settings to compare live outputs across all 7 tools and copy config.toml."
+        description="Preview sample tool responses and copy config.toml."
         href="/playground/"
     />
     <LinkCard
