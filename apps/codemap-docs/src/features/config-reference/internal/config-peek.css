@@ -2,7 +2,9 @@ codemap-config-peek {
     display: none;
 }
 
-.codemap-lens-btn {
+.cm-btn.codemap-lens-btn {
+    max-inline-size: 100%;
+    white-space: normal;
     margin-inline: 0.1rem;
     vertical-align: baseline;
 }
@@ -27,12 +29,21 @@ codemap-config-peek {
 }
 
 .codemap-peek-panel {
+    contain: inline-size;
     border: 1px solid var(--cm-border);
     border-inline-start: 3px solid var(--cm-accent-fg);
     border-radius: var(--cm-radius-md);
     background: var(--cm-bg-canvas);
     box-shadow: var(--cm-shadow-xs);
     overflow: hidden;
+}
+
+@media (max-width: 52rem) {
+    .codemap-peek-panel {
+        position: sticky;
+        inset-inline-start: 0;
+        inline-size: 100cqi;
+    }
 }
 
 .codemap-peek-bar {
@@ -47,6 +58,7 @@ codemap-config-peek {
 }
 
 .codemap-peek-title {
+    overflow-wrap: anywhere;
     font-size: var(--cm-fs-xs);
     font-weight: 600;
     color: var(--cm-fg);
@@ -54,6 +66,7 @@ codemap-config-peek {
 
 .codemap-peek-actions {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--cm-gap-xs);
 }
@@ -104,7 +117,7 @@ codemap-config-peek {
 
 .codemap-peek-pii-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
     gap: 0.5rem;
 }
 

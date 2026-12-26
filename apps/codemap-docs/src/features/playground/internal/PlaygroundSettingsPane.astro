@@ -31,21 +31,26 @@ const categoryTabs: TabItemSpec[] = [
 
 <div class="wb-subbar">
     <SearchInput placeholder={ui.filterPlaceholder} data-key-filter />
-    <TabBar ariaLabel="Setting categories" dataAttr="data-cat-btn" compact items={categoryTabs} />
+    <TabBar
+        ariaLabel={ui.categoriesLabel}
+        controls="pg-settings"
+        dataAttr="data-cat-btn"
+        compact
+        items={categoryTabs}
+    />
 </div>
 
-<form class="wb-settings cm-scroll-pane" data-pg-form>
-    {
-        groups.map((group) => (
+<div id="pg-settings" class="wb-settings cm-scroll-pane" role="tabpanel">
+    <form data-pg-form>
+        {groups.map((group) => (
             <div class="wb-group" data-cat-group={group.id}>
-                <div class="wb-group-hdr">{group.title}</div>
+                <div class="wb-group-hdr" role="heading" aria-level="2">{group.title}</div>
                 {group.items.map((item) => {
                     const ctrl = item.control;
                     return (
                         <div
                             class:list={["wb-row", item.stacked && "wb-row--stack"]}
                             data-setting={item.settingKey}
-                            data-primary-tool={item.tools[0]}
                             data-affected-tools={item.tools.join(",")}
                             data-keywords={item.keywords}
                         >
@@ -62,33 +67,19 @@ const categoryTabs: TabItemSpec[] = [
                                             <code class="wb-row-key">{item.tomlKey}</code>
                                         </div>
                                     )}
-                                    {item.stacked && (
-                                        <Button
-                                            variant="ghost"
-                                            size="xs"
-                                            class="wb-row-reset"
-                                            data-reset-row={item.settingKey}
-                                            aria-label={ui.resetRow}
-                                            title={ui.resetRow}
-                                        >
-                                            ↺
-                                        </Button>
-                                    )}
+                                    <Button
+                                        variant="ghost"
+                                        size="xs"
+                                        class="wb-row-reset"
+                                        data-reset-row={item.settingKey}
+                                        aria-label={`${item.title}: ${ui.resetRow}`}
+                                        title={ui.resetRow}
+                                    >
+                                        ↺
+                                    </Button>
                                 </div>
 
                                 <div class="wb-row-ctrl">
-                                    {!item.stacked && (
-                                        <Button
-                                            variant="ghost"
-                                            size="xs"
-                                            class="wb-row-reset"
-                                            data-reset-row={item.settingKey}
-                                            aria-label={ui.resetRow}
-                                            title={ui.resetRow}
-                                        >
-                                            ↺
-                                        </Button>
-                                    )}
                                     {ctrl.kind === "switch" && (
                                         <Switch
                                             id={ctrl.id}
@@ -118,23 +109,21 @@ const categoryTabs: TabItemSpec[] = [
                                 </div>
                             </div>
 
-                            <div class="wb-row-tools">
-                                {item.tools.map((toolId) => (
-                                    <button
-                                        type="button"
-                                        class="wb-tool-jump"
-                                        data-jump-tool={toolId}
-                                    >
-                                        → {toolId}
-                                    </button>
-                                ))}
-                            </div>
+                            {item.tools.length > 0 && (
+                                <div class="wb-row-tools">
+                                    {item.tools.map((toolId) => (
+                                        <button type="button" class="wb-tool-jump" data-jump-tool={toolId}>
+                                            → {toolId}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     );
                 })}
             </div>
-        ))
-    }
+        ))}
 
-    <p class="wb-empty-filter" data-empty-filter hidden>{ui.noFilterMatch}</p>
-</form>
+        <p class="wb-empty-filter" role="status" data-empty-filter hidden>{ui.noFilterMatch}</p>
+    </form>
+</div>

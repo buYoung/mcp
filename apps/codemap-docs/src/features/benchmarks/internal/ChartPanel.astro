@@ -176,6 +176,6 @@ const orderedSeries = [...series].sort((a, b) => Number(a.primary) - Number(b.pr
                 ))
             }
         </div>
-        <div class="bench-tooltip" data-tooltip hidden></div>
+        <div class="bench-tooltip" id={`bench-tooltip-${repo}-${panelId}`} role="tooltip" data-tooltip hidden></div>
     </div>
 </div>

@@ -1,34 +1,41 @@
-function stripDuplicateIds(root: ParentNode): void {
-    for (const el of Array.from(root.querySelectorAll("[id]"))) {
+function cloneWithoutIds(source: Element): Element {
+    const clone = source.cloneNode(true) as Element;
+    clone.removeAttribute("id");
+    for (const el of Array.from(clone.querySelectorAll("[id]"))) {
         el.removeAttribute("id");
     }
+    return clone;
+}
+
+export function findPeekTarget(container: Element, hash: string): HTMLElement | null {
+    if (!hash.startsWith("#") || hash.length < 2) return null;
+    let id: string;
+    try {
+        id = decodeURIComponent(hash.slice(1));
+    } catch {
+        return null;
+    }
+    return container.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
 }
 
 export function extractPeekContent(container: Element, hash: string): { title: string; frag: DocumentFragment } | null {
-    const rawId = decodeURIComponent(hash.slice(1));
-    const target = container.querySelector<HTMLElement>(`#${CSS.escape(rawId)}`);
+    const target = findPeekTarget(container, hash);
     if (!target) return null;
 
     const frag = document.createDocumentFragment();
 
     if (target instanceof HTMLDetailsElement) {
         const summary = target.querySelector(":scope > summary");
-        const title = (summary?.textContent ?? rawId).trim();
+        const title = (summary?.textContent ?? target.id).trim();
         for (const child of Array.from(target.children)) {
-            if (child === summary) continue;
-            const clone = child.cloneNode(true) as HTMLElement;
-            stripDuplicateIds(clone);
-            frag.append(clone);
+            if (child !== summary) frag.append(cloneWithoutIds(child));
         }
         return { title, frag };
     }
 
     if (target.hasAttribute("data-peek-block")) {
-        const title = target.getAttribute("data-peek-title") ?? rawId;
-        const clone = target.cloneNode(true) as HTMLElement;
-        clone.removeAttribute("id");
-        stripDuplicateIds(clone);
-        frag.append(clone);
+        const title = target.getAttribute("data-peek-title") ?? target.id;
+        frag.append(cloneWithoutIds(target));
         return { title, frag };
     }
 
@@ -47,9 +54,7 @@ export function extractPeekContent(container: Element, hash: string): { title: s
             const nextLevel = m ? Number(m[1]) : 6;
             if (nextLevel <= baseLevel) break;
         }
-        const clone = cursor.cloneNode(true) as HTMLElement;
-        stripDuplicateIds(clone);
-        frag.append(clone);
+        frag.append(cloneWithoutIds(cursor));
         cursor = cursor.nextElementSibling;
     }
     return { title, frag };

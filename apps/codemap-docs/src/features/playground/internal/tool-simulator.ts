@@ -4,9 +4,8 @@ type MaskKind = "secret" | "shortSecret" | "urlPass" | "sensWebhook" | "glsa" | 
 
 function maskValue(s: PgState, kind: MaskKind, raw: string): string {
     if (!s.redactEnabled) return raw;
-    if (kind === "secret") return "[REDACTED]";
+    if (kind === "secret" || kind === "urlPass") return "[REDACTED]";
     if (kind === "shortSecret") return "*".repeat(raw.length);
-    if (kind === "urlPass") return "********";
     if (kind === "sensWebhook") return s.sensWebhook ? "[REDACTED]" : raw;
     if (kind === "glsa") return s.customRule ? "glsa_[REDACTED]" : raw;
     if (kind === "email") return s.piiEntities.includes("EMAIL_ADDRESS") ? "[REDACTED]" : raw;
@@ -22,26 +21,32 @@ export function simulateToolOutputs(s: PgState, locale: PgLocale): ToolRender[] 
             ? "대시보드 저장 시 버전 충돌 오류가 반환되는 경로 확인"
             : "Trace how dashboard save returns a version mismatch error";
 
-    const searchParams: Array<[string, string]> = [
-        ["query", '"SaveDashboard mailer"'],
-        ["workspace_scope", '"pkg"'],
+    const mailerFields = [
+        `42→    webhookSigningKey := "${maskValue(s, "sensWebhook", "whsec_example_value")}"`,
+        `43→    serviceRef := "${maskValue(s, "glsa", "glsa_example_service_value")}"`,
+        `44→    fromAddr := "${maskValue(s, "email", "alerts@grafana.example.com")}"`,
     ];
+    const duplicate = "<--removed duplicated-->";
+    const dashboardMismatch = "    if errors.Is(err, dashboards.ErrDashboardVersionMismatch) {";
+    const filterSearch = s.jevEnabled && s.jevScope.includes("search");
+    const filterRead = s.jevEnabled && s.jevScope.includes("read");
+    const filterGrep = s.jevEnabled && s.jevScope.includes("grep");
+    const searchParams: ToolRender["params"] = [["query", '"SaveDashboard mailer"']];
     if (s.includeSeen) searchParams.push(["include_seen", "true"]);
 
     const searchLines: string[] = [];
     if (s.indexMode === "off") {
         searchLines.push(
-            'Error: search requires an active symbol index, but [index].mode = "off". Use grep, find, and read instead.',
+            'Index unavailable: indexing is off ([index] mode = "off"). Use read/grep/find for live results.',
         );
     } else {
-        searchLines.push('_Workspace scope: `pkg`. Pass `workspace_scope: "all"` for repo-wide search._');
         searchLines.push("# codemap-search");
         searchLines.push("");
         searchLines.push("## 1. pkg/services/dashboards/service/dashboard_service.go");
         searchLines.push("- `method DashboardServiceImpl.SaveDashboard` (L142-153)");
 
         if (s.contextEnabled) {
-            searchLines.push("  - _callers (approximate name scan):_");
+            searchLines.push("  - _callers (source/import resolution checked; approximate):_");
 
             const callers: string[] = [
                 "    - `pkg/api/dashboard.go:318` (`HTTPServer.PostDashboard`)",
@@ -54,7 +59,7 @@ export function simulateToolOutputs(s: PgState, locale: PgLocale): ToolRender[] 
             }
             searchLines.push(...callers);
 
-            searchLines.push("  - _calls (depth 1, approximate):_");
+            searchLines.push("  - _calls (depth 1, source/import resolution checked):_");
             searchLines.push(
                 "    - `buildSaveDashboardCommand` — `pkg/services/dashboards/service/dashboard_service.go:96`",
             );
@@ -72,7 +77,7 @@ export function simulateToolOutputs(s: PgState, locale: PgLocale): ToolRender[] 
         const fullSaveLines = [
             "142→func (dr *DashboardServiceImpl) SaveDashboard(ctx context.Context, dto *dashboards.SaveDashboardDTO) (*dashboards.Dashboard, error) {",
             "143→    cmd, err := dr.buildSaveDashboardCommand(ctx, dto)",
-            "144→    if errors.Is(err, dashboards.ErrDashboardVersionMismatch) {",
+            `144→${dashboardMismatch}`,
             "145→        return nil, err",
             "146→    }",
             "147→    res, err := dr.store.SaveDashboard(ctx, *cmd)",
@@ -85,13 +90,11 @@ export function simulateToolOutputs(s: PgState, locale: PgLocale): ToolRender[] 
         ];
         searchLines.push(...fullSaveLines);
 
-        if (s.jevEnabled && s.jevScope.includes("search")) {
+        if (filterSearch) {
             searchLines.push(
-                `- _omitted body: L210-226 (method DeleteDashboard) Jev (${s.jevModel}) found no task match in pkg/services/dashboards/service/dashboard_service.go._`,
+                "- _omitted body: L210-212 (method DeleteDashboard) Jev found no task match in pkg/services/dashboards/service/dashboard_service.go._",
             );
-        } else if (!s.includeSeen) {
-            searchLines.push("- `method DashboardServiceImpl.DeleteDashboard` (L210-226): `<--removed duplicated-->`");
-        } else {
+        } else if (s.includeSeen) {
             searchLines.push(
                 "210→func (dr *DashboardServiceImpl) DeleteDashboard(ctx context.Context, dashboardId int64, orgId int64) error {",
                 "211→    return dr.store.DeleteDashboard(ctx, &dashboards.DeleteDashboardCommand{ID: dashboardId, OrgID: orgId})",
@@ -99,80 +102,60 @@ export function simulateToolOutputs(s: PgState, locale: PgLocale): ToolRender[] 
             );
         }
 
-        const extraCandidates: Array<{ path: string; detail: string[] }> = [
-            {
-                path: "pkg/services/notifications/mailer.go",
-                detail:
-                    s.jevEnabled && s.jevScope.includes("search")
-                        ? [
-                              "## 2. pkg/services/notifications/mailer.go",
-                              `- _omitted body: L38-46 (method Mailer.SendNotification) Jev (${s.jevModel}) found no task match in pkg/services/notifications/mailer.go._`,
-                          ]
-                        : [
-                              "## 2. pkg/services/notifications/mailer.go",
-                              "- `method Mailer.SendNotification` (L38-46)",
-                              `39→    authHeader := "Bearer ${maskValue(s, "secret", "eyJhbGciOiJIUzI1NiJ9.grafana.sig")}"`,
-                              `40→    webhookSigningKey := "${maskValue(s, "sensWebhook", "whsec_live_98a7bc65d4ef3210")}"`,
-                              `41→    serviceToken := "${maskValue(s, "glsa", "glsa_8Kp2Lm9Qx4Vz7Rn1Yt6Bc3Df")}"`,
-                              `42→    notifyFrom := "${maskValue(s, "email", "alerts@grafana.example.com")}"`,
-                          ],
-            },
-        ];
-
+        searchLines.push("", "## 2. pkg/services/notifications/mailer.go");
+        if (filterSearch) {
+            searchLines.push(
+                "- _omitted body: L38-46 (method SendNotification) Jev found no task match in pkg/services/notifications/mailer.go._",
+            );
+        } else {
+            searchLines.push(
+                "- `method Mailer.SendNotification` (L38-46)",
+                `39→    authHeader := "Bearer ${maskValue(s, "secret", "eyJhbGciOiJIUzI1NiJ9.grafana.sig")}"`,
+                ...mailerFields,
+            );
+        }
         if (s.docSupport) {
-            extraCandidates.push({
-                path: "docs/sources/dashboards/build-dashboards/save-dashboard.md",
-                detail: [
-                    `## ${extraCandidates.length + 2}. docs/sources/dashboards/build-dashboards/save-dashboard.md`,
-                    "- `heading Save a dashboard and resolve version conflicts` (L12-34)",
-                ],
-            });
+            searchLines.push(
+                "",
+                "## 3. docs/sources/dashboards/build-dashboards/save-dashboard.md",
+                "- `heading Save a dashboard and resolve version conflicts` (L12-34)",
+            );
         }
         if (s.exclDirs === "empty") {
-            extraCandidates.push({
-                path: "vendor/github.com/grafana/grafana-plugin-sdk-go/backend/dashboard_save.go",
-                detail: [
-                    `## ${extraCandidates.length + 2}. vendor/github.com/grafana/grafana-plugin-sdk-go/backend/dashboard_save.go`,
-                    "- `func HandleDashboardSave` (L18-41)",
-                ],
-            });
+            searchLines.push(
+                "",
+                `## ${s.docSupport ? 4 : 3}. vendor/github.com/grafana/grafana-plugin-sdk-go/backend/dashboard_save.go`,
+                "- `func HandleDashboardSave` (L18-41)",
+            );
         }
-
-        for (const cand of extraCandidates) {
-            searchLines.push("");
-            searchLines.push(...cand.detail);
-        }
+        if (!filterSearch && !s.includeSeen) searchLines.push(duplicate);
     }
 
-    const readParams: Array<[string, string]> = [
+    const readParams: ToolRender["params"] = [
         ["file_path", '"pkg/services/notifications/mailer.go"'],
         ["offset", "38"],
-        ["limit", "14"],
+        ["limit", "15"],
+        ["view", '"source"'],
     ];
     if (s.includeSeen) readParams.push(["include_seen", "true"]);
 
-    const readLines: string[] = [
-        `[Permission policy: ${s.fsPerm}${s.fsPerm === "allowed_roots" ? " (workspace + ../grafana-plugins)" : ""}]`,
-    ];
-    if (!s.includeSeen) {
-        readLines.push("38–39: <--removed duplicated-->");
-    } else {
+    const readLines: string[] = [];
+    if (s.includeSeen) {
         readLines.push("38→func (m *Mailer) SendNotification(ctx context.Context, payload []byte) error {");
         readLines.push(`39→    authHeader := "Bearer ${maskValue(s, "secret", "eyJhbGciOiJIUzI1NiJ9.grafana.sig")}"`);
     }
-    readLines.push(
+    const mailerBody = [
         `40→    adminPassword := "${maskValue(s, "shortSecret", "admin")}"`,
-        `41→    dsn := "postgres://grafana:${maskValue(s, "urlPass", "s3cr3tPass!")}@${maskValue(s, "ip", "10.24.8.15")}:5432/grafana"`,
-        `42→    webhookSigningKey := "${maskValue(s, "sensWebhook", "whsec_live_98a7bc65d4ef3210")}"`,
-        `43→    serviceToken := "${maskValue(s, "glsa", "glsa_8Kp2Lm9Qx4Vz7Rn1Yt6Bc3Df")}"`,
-        `44→    fromAddr := "${maskValue(s, "email", "alerts@grafana.example.com")}"`,
-        "45→    return m.dispatch(ctx, dsn, authHeader, adminPassword, webhookSigningKey, serviceToken, fromAddr, payload)",
+        `41→    dsn := "postgres://grafana:${maskValue(s, "urlPass", "s3cr3tPass!")}@localhost:5432/grafana"`,
+        ...mailerFields,
+        "45→    return m.dispatch(ctx, dsn, authHeader, adminPassword, webhookSigningKey, serviceRef, fromAddr, payload)",
         "46→}",
-    );
+    ];
+    readLines.push(...mailerBody, `47→var mailHost = "${maskValue(s, "ip", "10.24.8.15")}"`);
 
-    if (s.jevEnabled && s.jevScope.includes("read")) {
+    if (filterRead) {
         readLines.push(
-            `- _omitted body: L48-51 (func auditMaskSample) Jev (${s.jevModel}) found no task match in pkg/services/notifications/mailer.go._`,
+            "- _omitted body: L48-52 (function auditMaskSample) Jev found no task match in pkg/services/notifications/mailer.go._",
         );
     } else {
         readLines.push(
@@ -180,12 +163,14 @@ export function simulateToolOutputs(s: PgState, locale: PgLocale): ToolRender[] 
             `49→    krRrn := "${maskValue(s, "rrn", "900101-1234567")}"`,
             `50→    testCard := "${maskValue(s, "card", "4532-0151-1283-0366")}"`,
             "51→    return krRrn, testCard",
+            "52→}",
         );
     }
 
-    if (s.indexMode === "off") {
-        readLines.push('[Outside callers unavailable: indexing is disabled ([index].mode = "off").]');
-    } else if (s.outsideCallers) {
+    const showCallers = s.outsideCallers && !filterRead;
+    if (showCallers && s.indexMode === "off") {
+        readLines.push("[Outside callers unavailable: this workspace is not indexed ([index] mode).]");
+    } else if (showCallers) {
         readLines.push("[Callers from outside this window (static analysis, approximate)]");
         readLines.push(
             "- SendNotification L38: pkg/services/ngalert/notifier/channels/email.go:164 (EmailNotifier.Notify)",
@@ -195,83 +180,95 @@ export function simulateToolOutputs(s: PgState, locale: PgLocale): ToolRender[] 
                 "- SendNotification L38: pkg/services/notifications/mailer_test.go:72 (TestSendNotification)",
             );
         }
-        if (s.eventsEnabled) {
-            readLines.push("[Event routes: subscribes notifications.EmailQueued]");
-        }
     }
+    if (!s.includeSeen) readLines.push(duplicate);
 
-    const grepParams: Array<[string, string]> = [
-        ["pattern", '"ErrDashboardVersionMismatch|webhookSigningKey"'],
-        ["path", '"pkg"'],
+    const pattern = /ErrDashboardVersionMismatch|webhookSigningKey|fromAddr/;
+    const grepParams: ToolRender["params"] = [
+        ["pattern", `"${pattern.source}"`],
+        ["path", '"."'],
         ["view", '"source_grouped"'],
+        ["expand", '"none"'],
     ];
-    const rawGrepLine1 =
-        '48:var ErrDashboardVersionMismatch = errors.New("the dashboard has been changed by someone else")';
-    const rawGrepLine2 = `42:    webhookSigningKey := "${maskValue(s, "sensWebhook", "whsec_live_98a7bc65d4ef3210")}" // notify=${maskValue(s, "email", "alerts@grafana.example.com")}`;
-
+    if (s.includeSeen) grepParams.push(["include_seen", "true"]);
     const grepLines: string[] = [
-        `# codemap-search (permission: ${s.fsPerm})`,
+        "# codemap-search",
+        "",
         "## 1. pkg/services/dashboards/models.go",
-        rawGrepLine1,
+        '48:var ErrDashboardVersionMismatch = errors.New("the dashboard has been changed by someone else")',
         "",
         "## 2. pkg/services/notifications/mailer.go",
     ];
-    if (s.jevEnabled && s.jevScope.includes("grep")) {
-        grepLines.push(`- _omitted match: L42 (Mailer.SendNotification) Jev (${s.jevModel}) found no task match._`);
+    if (filterGrep) {
+        grepLines.push(
+            "- _omitted matches: L38-46 (method SendNotification) Jev found no task match in pkg/services/notifications/mailer.go._",
+        );
     } else {
-        grepLines.push(rawGrepLine2);
+        for (const line of mailerBody) {
+            if (pattern.test(line)) grepLines.push(line.replace("→", ":"));
+        }
     }
     if (s.exclDirs === "empty") {
         grepLines.push("");
         grepLines.push("## 3. vendor/github.com/grafana/sdk/errors.go");
         grepLines.push('19:    ErrDashboardVersionMismatch = "version-mismatch"');
     }
+    if (s.includeSeen) {
+        grepLines.push(
+            "",
+            `## ${s.exclDirs === "empty" ? 4 : 3}. pkg/services/dashboards/service/dashboard_service.go`,
+            `144:${dashboardMismatch}`,
+        );
+    } else {
+        grepLines.push(duplicate);
+    }
 
-    const findParams: Array<[string, string]> = [
+    const findParams: ToolRender["params"] = [
         ["pattern", '"*dashboard*service*"'],
         ["path", '"."'],
     ];
     const findLines: string[] = [
-        `# permission: ${s.fsPerm}`,
         "pkg/services/dashboards/service/dashboard_service.go",
         "pkg/services/dashboards/service/dashboard_service_test.go",
     ];
     if (s.exclDirs === "empty") {
-        findLines.push("public/build/dashboardServiceChunk.b84f1a.js");
+        findLines.push("public/build/dashboard_service_chunk.b84f1a.js");
         findLines.push("vendor/github.com/grafana/sdk/dashboard_service_mock.go");
     }
 
-    const initParams: Array<[string, string]> = s.jevEnabled ? [["task", `"${taskPrompt}"`]] : [];
-    const initLines: string[] = [];
-    if (s.globalInst) {
-        initLines.push("[Global instructions: active — navigation reminder synced to client instructions file]");
-    }
-    if (s.jevEnabled) {
-        initLines.push(
-            `[Jev task registered (${s.jevModel}; scope: ${s.jevScope.join(", ") || "none"}): "${taskPrompt}"]`,
-        );
-    }
-    if (s.indexMode === "off") {
-        initLines.push(
-            'Indexing is disabled ([index].mode = "off"). Use find, grep, and read for live source navigation.',
-        );
-    } else {
-        initLines.push(`Index mode: "${s.indexMode}". Selectable workspace_scope values:`);
-        initLines.push("- pkg (11,420 files; Go)");
-        initLines.push("- public (9,810 files; TypeScript, SCSS)");
-        initLines.push("- packages/grafana-ui (1,510 files; TypeScript)");
-        if (s.docSupport) {
-            initLines.push("- docs (1,840 files; Markdown)");
-        }
-        if (s.exclDirs === "empty") {
-            initLines.push("- vendor (3,640 files; Go — included because excluded_directories = [])");
-        }
-    }
+    const files = 19757 + (s.docSupport ? 1840 : 0) + (s.exclDirs === "empty" ? 4120 : 0);
+    const symbols = 312480 + (s.docSupport ? 14200 : 0) + (s.exclDirs === "empty" ? 58900 : 0);
+    const initParams: ToolRender["params"] = [];
+    const initLines = [
+        "Within an MCP connection, search/read/grep omit unchanged source already delivered or repeated in the same response.",
+    ];
     if (s.synonymsEnabled) {
-        initLines.push("- Optional tool `synonyms` is enabled ([related_terms].enabled = true).");
+        initLines.push(
+            "For behavior/flow discovery, first read synonyms' full description and schema, not a clipped tool preview.",
+        );
+    }
+    if (s.jevEnabled && s.jevScope.length) {
+        initParams.push(["task", `"${taskPrompt}"`]);
+        initLines.push(`Jev filtering is enabled for ${[...s.jevScope].reverse().join(", ")}.`);
+    }
+    if (s.indexMode !== "off") {
+        initLines.push(
+            "",
+            "# Root Codemap Overview",
+            "",
+            `- **Total Files**: ${files}`,
+            `- **Total Symbols**: ${symbols}`,
+            "",
+            "## Workspace Scopes",
+            "- pkg (11420 files, 201400 symbols) — languages: Go 11420",
+            "- public (6530 files, 89370 symbols) — languages: TypeScript 6530",
+            "- packages/grafana-ui (1510 files, 19100 symbols) — languages: TypeScript 1510",
+        );
+        if (s.docSupport) initLines.push("- docs (1840 files, 14200 symbols) — languages: Markdown 1840");
+        if (s.exclDirs === "empty") initLines.push("- vendor (3640 files, 56000 symbols) — languages: Go 3640");
     }
 
-    const analyzeParams: Array<[string, string]> = [
+    const analyzeParams: ToolRender["params"] = [
         ["target", '"index"'],
         ["sort", '"stored"'],
         ["limit", "2"],
@@ -279,47 +276,59 @@ export function simulateToolOutputs(s: PgState, locale: PgLocale): ToolRender[] 
     let analyzeLines: string[];
     if (s.indexMode === "off") {
         analyzeLines = JSON.stringify(
-            { target: "index", status: "disabled", reason: '[index].mode = "off"' },
+            { target: "index", status: "index_missing", index_state: "not indexed", summary: {} },
             null,
             2,
         ).split("\n");
     } else {
-        const baseFiles = 19757 + (s.docSupport ? 1840 : 0) + (s.exclDirs === "empty" ? 4120 : 0);
-        const baseSymbols = 312480 + (s.docSupport ? 14200 : 0) + (s.exclDirs === "empty" ? 58900 : 0);
-        const baseBytes = 143130624 + (s.docSupport ? 6200000 : 0) + (s.exclDirs === "empty" ? 31500000 : 0);
-        const rows: Array<[string, string, number, number]> = [
-            ["pkg/services/sqlstore/migrations/migrations.go", "go", 98210, 2140],
+        const storedBytes = 143130624 + (s.docSupport ? 6200000 : 0) + (s.exclDirs === "empty" ? 31500000 : 0);
+        const rows = [
+            [76275, 2140, 115, 64, 512, 98210, "unchanged", "pkg/services/sqlstore/migrations/migrations.go"],
             s.docSupport
-                ? ["docs/sources/administration/configuration/index.md", "markdown", 91400, 1960]
-                : ["pkg/api/api.go", "go", 61400, 1180],
+                ? [81223, 1960, 84, 0, 0, 91400, "unchanged", "docs/sources/administration/configuration/index.md"]
+                : [43250, 1180, 72, 31, 1024, 61400, "unchanged", "pkg/api/api.go"],
         ];
         analyzeLines = JSON.stringify(
             {
                 target: "index",
                 status: "ok",
-                index_mode: s.indexMode,
-                summary: { files: baseFiles, symbols: baseSymbols, stored_bytes: baseBytes },
-                columns: ["path", "language", "stored", "lines"],
-                rows,
+                index_state: "ready",
+                summary: { files, symbols, stored_json_bytes: storedBytes },
+                files: {
+                    columns: [
+                        "size_bytes",
+                        "lines",
+                        "symbols",
+                        "literals",
+                        "max_literal_bytes",
+                        "stored_json_bytes",
+                        "state",
+                        "path",
+                    ],
+                    rows,
+                },
             },
             null,
             2,
         ).split("\n");
     }
 
-    const synParams: Array<[string, string]> = [["terms", '["dashboard", "quota"]']];
+    const synParams: ToolRender["params"] = s.synonymsEnabled ? [["terms", '["dashboard", "quota"]']] : [];
+    const hasEvidence = s.indexMode !== "off";
+    const readiness = hasEvidence
+        ? "Dictionary ready; codebase evidence ready."
+        : "Dictionary ready. Evidence preparing; unfiltered.";
     const synLines = s.synonymsEnabled
         ? [
-              '### Dashboard & View Layout ("dashboard")',
-              'Direct (3 in code): "board", "panel", "scene"',
+              '## "dashboard"',
+              readiness,
+              `Direct (showing 3 of 3${hasEvidence ? "; 3 in code" : ""}): "board", "panel", "scene"`,
               "",
-              '### Resource Allocation ("quota")',
-              'Direct (4 in code): "allowance", "limit", "rate_limit", "threshold"',
+              '## "quota"',
+              readiness,
+              `Direct (showing 4 of 4${hasEvidence ? "; 4 in code" : ""}): "allowance", "limit", "rate_limit", "threshold"`,
           ]
-        : [
-              'Tool "synonyms" is disabled by default ([related_terms].enabled = false).',
-              "Enable [related_terms].enabled = true in .codemap/config.toml to query code-matched related terms.",
-          ];
+        : [`${locale === "ko" ? "도구 목록에 없음" : "Not listed"} ([related_terms].enabled = false)`];
 
     return [
         { id: "search", params: searchParams, lines: searchLines },

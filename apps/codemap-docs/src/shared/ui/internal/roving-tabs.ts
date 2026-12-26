@@ -20,23 +20,20 @@ export function bindRovingTablist(
         onSelect(getTabValue(target));
     };
 
-    for (const tab of tabs) {
+    for (const [idx, tab] of tabs.entries()) {
         tab.addEventListener("click", () => activate(tab, false));
         tab.addEventListener("keydown", (event) => {
-            const idx = tabs.indexOf(tab);
-            if (event.key === "ArrowRight") {
-                event.preventDefault();
-                activate(tabs[(idx + 1) % tabs.length], true);
-            } else if (event.key === "ArrowLeft") {
-                event.preventDefault();
-                activate(tabs[(idx - 1 + tabs.length) % tabs.length], true);
-            } else if (event.key === "Home") {
-                event.preventDefault();
-                activate(tabs[0], true);
-            } else if (event.key === "End") {
-                event.preventDefault();
-                activate(tabs[tabs.length - 1], true);
-            }
+            if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+
+            let next: number;
+            if (event.key === "ArrowRight") next = (idx + 1) % tabs.length;
+            else if (event.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+            else if (event.key === "Home") next = 0;
+            else if (event.key === "End") next = tabs.length - 1;
+            else return;
+
+            event.preventDefault();
+            activate(tabs[next], true);
         });
     }
 }

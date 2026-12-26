@@ -5,12 +5,13 @@ import type { TabItemSpec } from "./types";
 interface Props {
     ariaLabel: string;
     dataAttr: string;
+    controls?: string;
     mono?: boolean;
     compact?: boolean;
     items: TabItemSpec[];
 }
 
-const { ariaLabel, dataAttr, mono = false, compact = false, items } = Astro.props;
+const { ariaLabel, dataAttr, controls, mono = false, compact = false, items } = Astro.props;
 ---
 
 <div
@@ -24,6 +25,7 @@ const { ariaLabel, dataAttr, mono = false, compact = false, items } = Astro.prop
                 type="button"
                 role="tab"
                 class="cm-tabs__tab"
+                aria-controls={controls}
                 aria-selected={item.selected ? "true" : "false"}
                 tabindex={item.selected ? undefined : -1}
                 {...{ [dataAttr]: item.id }}

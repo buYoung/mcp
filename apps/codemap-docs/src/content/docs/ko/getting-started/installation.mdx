@@ -1,5 +1,5 @@
 ---
-title: 설치
+title: 설치 및 문제 해결
 description: install.sh, install.ps1, Cargo로 codemap-search를 설치합니다.
 ---
 
@@ -7,49 +7,49 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 ## 설치
 
+설치 방법을 하나 고르세요. macOS, Linux, Windows용 설치 스크립트는 아카이브의 SHA-256 체크섬을 확인한 뒤 압축을 풉니다.
+
 <Tabs>
-    <TabItem label="install.sh (macOS / Linux)">
+    <TabItem label="macOS / Linux">
         ```sh
         curl -fsSL https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.sh | sh
         ```
 
-        설치 경로나 버전을 지정할 때:
+        다른 경로에 설치하려면 쓰기 권한이 있는 폴더를 지정하세요. 버전을 고정하려면 `latest`를 [릴리스 태그](#릴리스-아카이브)로 바꾸세요.
 
         ```sh
-        curl -fsSL https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.sh | INSTALL_DIR=/usr/local/bin sh
-        curl -fsSL https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.sh | sh -s -- --version 1.0.0
+        curl -fsSL https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.sh | sh -s -- --install-dir /usr/local/bin --version latest
         ```
 
         | 옵션 / 환경 변수 | 설명 |
         |---|---|
         | `--install-dir` / `INSTALL_DIR` | 설치 경로 (기본값: `~/.local/bin`) |
-        | `--version` / `CODEMAP_VERSION` | 설치할 버전 또는 태그 (예: `1.0.0`, 기본값: 최신 릴리스) |
+        | `--version` / `CODEMAP_VERSION` | 설치할 버전 또는 태그 (기본값: `latest`) |
         | `--no-modify-path` / `CODEMAP_NO_MODIFY_PATH=1` | 셸 프로필 `PATH` 자동 추가 생략 |
         | `CODEMAP_LINUX_LIBC` | Linux `x86_64`에서 `gnu` 빌드를 쓸 때 지정 (기본값: `musl`) |
         | `--print-target` | 다운로드 없이 감지된 플랫폼과 URL만 출력 |
     </TabItem>
-    <TabItem label="install.ps1 (Windows)">
+    <TabItem label="Windows">
         PowerShell이나 명령 프롬프트(`cmd.exe`)에서 실행하세요.
 
         ```powershell
         powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.ps1 | iex"
         ```
 
-        설치 경로나 버전을 지정할 때:
+        경로나 버전을 지정하려면 위 명령 대신 **PowerShell**에서 다음 명령을 실행하세요. 쓰기 권한이 있는 폴더를 지정하고, 버전을 고정하려면 `latest`를 [릴리스 태그](#릴리스-아카이브)로 바꾸세요.
 
         ```powershell
-        powershell -ExecutionPolicy ByPass -c "$env:INSTALL_DIR='C:\Tools\bin'; irm https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.ps1 | iex"
-        powershell -ExecutionPolicy ByPass -c "$env:CODEMAP_VERSION='1.0.0'; irm https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.ps1 | iex"
+        & ([scriptblock]::Create((irm https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.ps1))) -InstallDir 'C:\Tools\bin' -Version latest
         ```
 
         | 옵션 / 환경 변수 | 설명 |
         |---|---|
         | `-InstallDir` / `--install-dir` / `INSTALL_DIR` | 설치 경로 (기본값: `$HOME\.local\bin`) |
-        | `-Version` / `--version` / `CODEMAP_VERSION` | 설치할 버전 또는 태그 (예: `1.0.0`, 기본값: 최신 릴리스) |
+        | `-Version` / `--version` / `CODEMAP_VERSION` | 설치할 버전 또는 태그 (기본값: `latest`) |
         | `-NoModifyPath` / `--no-modify-path` / `CODEMAP_NO_MODIFY_PATH=1` | 사용자 `Path` 자동 추가 생략 |
         | `-PrintTarget` / `--print-target` | 다운로드 없이 감지된 플랫폼과 URL만 출력 |
     </TabItem>
-    <TabItem label="Cargo (crates.io 및 로컬 소스)">
+    <TabItem label="Cargo">
         [crates.io](https://crates.io/crates/codemap-search)에서 설치:
 
         ```sh
@@ -66,31 +66,49 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 ## 설치 확인
 
-새 터미널을 열고 버전이 출력되는지 확인하세요.
+새 터미널에서 다음 명령을 실행하세요. `codemap-search` 뒤에 설치한 버전 번호가 나오면 설치가 끝난 것입니다.
 
 ```sh
 codemap-search --version
 ```
 
-명령을 찾지 못하면 [문제 해결](#문제-해결)을 참고하세요. 확인이 끝나면 [MCP 클라이언트 등록](/ko/getting-started/client-setup/)으로 이동하세요.
+명령을 찾지 못하면 [문제 해결](#문제-해결)을 참고하세요. 버전이 나오면 [MCP 클라이언트에 등록](/ko/getting-started/client-setup/)하거나 [CLI로 검색](/ko/usage/cli-and-analysis/)하세요.
 
 ## 문제 해결
 
-터미널에서 `codemap-search`를 찾지 못하면 설치 경로(`~/.local/bin`, Cargo 설치 시 `~/.cargo/bin`)를 셸 프로필이나 Windows 사용자 `Path`에 추가하세요.
+새 터미널에서도 명령을 찾지 못하면 설치 경로를 `PATH`에 한 번만 추가하세요. 아래 예시는 설치 스크립트의 기본 경로를 씁니다. Cargo로 설치했다면 `.local`을 `.cargo`로 바꾸고, 경로를 직접 지정했다면 해당 폴더를 쓰세요.
 
-```sh
-# zsh (macOS / Linux)
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+<Tabs>
+    <TabItem label="zsh">
+        ```sh
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+        ```
+    </TabItem>
+    <TabItem label="bash">
+        Linux:
 
-# bash (Linux / macOS)
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
-```
+        ```sh
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+        ```
 
-```powershell
-# Windows PowerShell (실행 후 새 터미널 열기)
-$p = [Environment]::GetEnvironmentVariable("Path", "User")
-[Environment]::SetEnvironmentVariable("Path", "$HOME\.local\bin;$p", "User")
-```
+        macOS:
+
+        ```sh
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bash_profile
+        ```
+    </TabItem>
+    <TabItem label="PowerShell">
+        ```powershell
+        $dir = "$HOME\.local\bin"
+        $p = [Environment]::GetEnvironmentVariable("Path", "User")
+        if (($p -split ';') -notcontains $dir) {
+            [Environment]::SetEnvironmentVariable("Path", "$dir;$p", "User")
+        }
+        ```
+    </TabItem>
+</Tabs>
+
+새 터미널을 열고 [버전을 다시 확인하세요](#설치-확인).
 
 ## 릴리스 아카이브
 

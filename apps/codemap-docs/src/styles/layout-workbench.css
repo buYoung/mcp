@@ -72,6 +72,11 @@ html:not([data-has-sidebar]):has(codemap-config-playground) footer {
         grid-template-columns: minmax(0, 1fr);
     }
 
+    .wb-shell .cm-scroll-pane,
+    .wb-shell .wb-toml-pre {
+        overscroll-behavior: auto;
+    }
+
     .wb-pane-left {
         border-inline-end: 0;
         border-block-end: 1px solid var(--cm-border);

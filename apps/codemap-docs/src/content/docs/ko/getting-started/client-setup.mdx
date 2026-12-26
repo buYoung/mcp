@@ -5,7 +5,7 @@ description: Claude Code, Codex, pi, OpenCode에 codemap-search를 등록합니�
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-`codemap-search mcp`를 클라이언트에 등록한 뒤, 탐색할 저장소 폴더에서 클라이언트를 실행하세요.
+먼저 [설치한 버전](/ko/getting-started/installation/#설치-확인)을 확인하세요. 사용할 클라이언트에 `codemap-search mcp`를 등록한 뒤 탐색할 저장소 루트에서 클라이언트를 실행하세요.
 
 ## 클라이언트별 등록
 
@@ -78,15 +78,17 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 ## 연결 확인
 
-1. 탐색할 저장소 폴더에서 새 세션을 열고 에이전트에게 `initial_instructions`나 `find`를 호출하게 해 경로가 맞는지 확인하세요.
-2. 첫 실행이라 색인 준비 중 안내가 나오면 잠시 뒤 `search`로 심볼이 검색되는지 확인하세요.
+1. **연결 확인**: 저장소에서 새 세션을 열고 함수가 있는 [색인 대상 파일](/ko/usage/languages/)을 하나 고르세요. 에이전트에게 `codemap-search`의 `find`로 파일 이름을 찾아 달라고 하세요. 저장소 루트 기준의 상대 경로가 맞으면 색인이 없어도 연결은 정상입니다.
+2. **색인 확인**: 이번에는 그 파일의 함수 이름을 `search`로 검색해 달라고 하세요. 결과에 파일 경로와 함수가 나오는지 확인하세요. 색인 준비 중이라면 잠시 뒤 다시 시도하고, 색인을 사용할 수 없다면 [색인 규칙](/ko/usage/languages/#제외-파일과-색인-한도)을 확인하세요.
 
-- **바이너리를 찾지 못할 때**: 터미널 `PATH`는 [설치 문제 해결](/ko/getting-started/installation/#문제-해결)을 참고하고, `~/.zshrc`·`~/.bashrc`를 읽지 않는 GUI 클라이언트는 `which codemap-search`(Windows는 `where.exe codemap-search`)로 확인한 절대 경로를 `command`에 적으세요.
-- **다른 폴더가 색인될 때**: 탐색할 저장소 폴더에서 클라이언트를 실행했는지 확인하세요(홈 디렉터리 `~`에서는 `codemap-search`가 동작하지 않습니다).
+- **바이너리를 찾지 못할 때**: [PATH 설정](/ko/getting-started/installation/#문제-해결)을 확인하세요. 셸 프로필을 읽지 않는 GUI 클라이언트라면 `which codemap-search`(Windows는 `where.exe codemap-search`)로 확인한 절대 경로를 `command`에 적으세요. OpenCode에서는 `command` 배열의 첫 항목만 바꾸세요.
+- **다른 폴더가 나올 때**: 저장소 루트에서 클라이언트를 다시 실행하세요. 홈 디렉터리(`~`)에서는 MCP 서버를 시작할 수 없습니다.
+
+[탐색 도구 사용](/ko/usage/tools/)에서 요청과 응답 예시를 확인할 수 있습니다.
 
 ## 전역 지침 자동 등록 (선택)
 
-클라이언트의 전역 지침 파일(`CLAUDE.md`, `AGENTS.md`)에 `codemap-search` 우선 사용 안내 한 줄을 넣어 두려면 `~/.codemap/config.toml`에 다음을 추가한 뒤 새 세션을 여세요.
+클라이언트의 `CLAUDE.md`나 `AGENTS.md`에 `codemap-search` 우선 사용 안내 한 줄을 추가하려면 **전역 설정**(`$CODEMAP_HOME/config.toml`, 기본값 `~/.codemap/config.toml`)을 다음과 같이 바꾸고 새 세션을 여세요.
 
 ```toml
 [global_instructions]

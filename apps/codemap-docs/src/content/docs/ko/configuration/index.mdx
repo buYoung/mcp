@@ -7,12 +7,14 @@ import { ConfigCodeLens, ConfigDiffCard } from "@features/config-reference";
 
 ## 파일 위치와 우선순위
 
-바꿀 키만 적으면 되며, 키 단위로 `저장소 > 전역 > 기본값` 순으로 덮어씁니다. 실시간 설정 실험은 우측 상단 [플레이그라운드](/ko/playground/)에서 바로 해볼 수 있습니다.
+`config.toml`에는 바꿀 키만 적으세요. 각 키는 저장소 설정, 전역 설정, 내장 기본값 순으로 처음 찾은 값을 사용합니다. 저장소에 배열을 지정하면 전역 배열을 대체하고, `[]`를 지정하면 목록을 비웁니다. [플레이그라운드](/ko/playground/)에서 출력 예시를 확인할 수 있습니다.
 
 | 범위 | `config.toml` (동작 설정) | `auth.toml` (API 키) |
 | --- | --- | --- |
 | 저장소 | `<repo>/.codemap/config.toml` | `<repo>/.codemap/auth.toml` |
 | 전역 | `$CODEMAP_HOME/config.toml` (기본 `~/.codemap/config.toml`) | `$CODEMAP_HOME/auth.toml` (기본 `~/.codemap/auth.toml`) |
+
+`.codemap/auth.toml`은 Git에 커밋하지 마세요. 서버는 Git 제외 파일을 수정하지 않습니다.
 
 - `.gitignore`, 전역 gitignore, `.git/info/exclude`는 기본 적용됩니다. Git 추적 경로를 색인·`find`·`grep`에서 추가로 빼려면 저장소 루트에 `.codemapignore`를 두세요.
 - 크기(`size`) 키에는 양의 정수 바이트 또는 `"b"`, `"kb"`, `"mb"`, `"gb"` 단위 문자열(1024 거듭제곱, 예: `"50mb"` = `52428800`)을 적습니다.
@@ -33,9 +35,11 @@ read = "workspace"
 
 ## 섹션별 설정 키
 
-표 안의 배지(예: `▸ 디렉터리 제외 규칙`)를 누르면 페이지를 이동하지 않고 해당 행 바로 아래에 세부 규칙을 펼쳐 볼 수 있습니다.
+표에서 ▸ 버튼을 누르면 해당 행 아래에 세부 규칙이 펼쳐집니다.
 
 ### 출력 및 클라이언트 한도
+
+`max_bytes`는 클라이언트에 전달하기 전의 도구 출력을 제한합니다. 최종 응답에는 네 클라이언트 한도를 바이트로 환산한 최솟값(기본 `100000`바이트)을 적용합니다. 세션 한도가 더 낮으면 그 값을 씁니다. Claude는 문자당 1바이트로 계산하고, Codex는 `토큰 수 × 3.5`의 소수점 이하를 버립니다.
 
 <div class="cfg-scope-line"><code>[output]</code> <code>[output.client]</code></div>
 
@@ -55,7 +59,7 @@ read = "workspace"
 | 키 | 자료형 | 설정 가능한 값 | 기본값 | 설명 |
 | --- | --- | --- | --- | --- |
 | `[output.search].max_bytes` | 크기 | `>= 1` 바이트, `"<정수>b/kb/mb/gb"` | `"1mb"` (`1048576`) | `search` 1회 응답 크기 상한 |
-| `[output.read].max_bytes` | 크기 | `>= 1` 바이트, `"<정수>b/kb/mb/gb"` | `"5mb"` (`5242880`) | `read` 및 함수 확장 `grep`의 출력 크기 상한 |
+| `[output.read].max_bytes` | 크기 | `>= 1` 바이트, `"<정수>b/kb/mb/gb"` | `"5mb"` (`5242880`) | `read` 출력 상한. 함수 본문을 펼치는 `grep`은 저장소 파일부터 각 파일에서 `output.grep.max_bytes`, `output.max_bytes`, 이 키 순으로 적용 |
 | `[output.read].is_outside_callers_enabled` | bool | `true`, `false` | `true` | `read view="source"` 끝에 범위 밖 호출자·import 파일 표시 |
 | `[output.grep].max_bytes` | 크기 | 미지정, `>= 1` 바이트, `"<정수>b/kb/mb/gb"` | `[output].max_bytes` | `grep` 응답 크기 상한 |
 
@@ -100,6 +104,21 @@ powershell = ["Describe", "Context", "It"]
 
 </details>
 
+### 매크로·이벤트·Rust 분석 대상
+
+<div class="cfg-scope-line"><code>[output.macro_expansion]</code> <code>[output.event_navigation]</code> <code>[analysis]</code></div>
+
+| 키 | 자료형 | 설정 가능한 값 | 기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| `[output.macro_expansion].is_enabled` | bool | `true`, `false` | `true` | Clang 또는 NASM으로 C/C++·어셈블리 매크로 확장 |
+| `[output.macro_expansion].compilation_database` | 문자열 | `compile_commands.json`, 해당 디렉터리 또는 `compile_flags.txt` 경로 | 미지정 | 미지정 시 소스 디렉터리부터 작업공간 루트까지 탐색 |
+| `[output.macro_expansion].clang_path` | 문자열 | 실행 파일 이름 또는 경로 | `"clang"` | 실행할 Clang 지정 |
+| `[output.macro_expansion].clang_flags` | 문자열 배열 | `[]` 또는 Clang 인자 목록 | `[]` | 빌드 설정 뒤에 추가할 인자 |
+| `[output.event_navigation].is_enabled` | bool | `true`, `false` | `true` | 이벤트 발행·구독과 소스 경로 분석 |
+| `[output.event_navigation].use_builtin_rules` | bool | `true`, `false` | `true` | 사용자 규칙과 함께 내장 규칙 적용 |
+| `[output.event_navigation].rules` | 인라인 테이블 배열 | [사용자 규칙](#매크로-확장과-이벤트-규칙) 최대 64개 | `[]` | 규칙 ID와 언어·모듈·심볼·메서드 조합은 각각 중복 불가 |
+| `[analysis].target_os` | 문자열 | 영문 소문자·숫자·`_` 조합 또는 `""` | 미지정 | Rust `cfg(target_os)` 판정에 사용할 OS. `""`는 전역 설정을 해제하며, 호스트 OS를 자동으로 쓰지 않음 |
+
 <details class="cfg-details" id="매크로-확장과-이벤트-규칙">
 <summary>C/C++/어셈블리 매크로 확장 및 이벤트 버스 규칙 (`[output.macro_expansion]`, `[output.event_navigation]`)</summary>
 
@@ -137,14 +156,14 @@ rules = [
 <details class="cfg-details" id="민감값-마스킹">
 <summary>사용자 정규식·예외 규칙 예시 (`[output.redact]`)</summary>
 
-`rules`의 `id`는 `custom.`으로 시작해야 하며, 정규식에 `(?P<secret>...)` 캡처 그룹을 넣으면 해당 부분만 마스킹합니다. 전체 90종 목록과 출력 예시는 [PII 마스킹](/ko/configuration/pii-redaction/)을 참고하세요.
+규칙 ID는 `custom.`으로 시작하고 서로 달라야 합니다. `(?P<secret>...)`을 쓰면 마스킹과 예외 모두 캡처한 부분에 적용되므로 `ACME_EXAMPLE`을 예외로 두려면 `EXAMPLE`을 지정하세요. 전체 90종 목록과 출력 예시는 [PII 마스킹](/ko/configuration/pii-redaction/)을 참고하세요.
 
 ```toml
 [output.redact]
 pii_entities = ["EMAIL_ADDRESS", "CREDIT_CARD"]
 sensitive_fields = ["internalCredential"]
 rules = [{ id = "custom.acme", pattern = 'ACME_(?P<secret>[A-Z0-9]+)' }]
-exceptions = [{ rule_id = "custom.acme", value = "ACME_EXAMPLE" }]
+exceptions = [{ rule_id = "custom.acme", value = "EXAMPLE" }]
 ```
 
 </details>
@@ -171,7 +190,9 @@ exceptions = [{ rule_id = "custom.acme", value = "ACME_EXAMPLE" }]
 <details class="cfg-details" id="디렉터리-제외-규칙">
 <summary>디렉터리 제외 기본값 및 glob 패턴 규칙 (`[index.exclude].excluded_directories`)</summary>
 
-기본 제외 목록은 `[".idea", ".vscode", ".vs", "node_modules", ".yarn", "target", "dist", "build", "vendor"]`이며, 모두 해제하려면 `[]`로 설정하세요. VCS 폴더와 `.codemap`은 항상 제외됩니다.
+두 파일 모두 이 키가 없으면 `[".idea", ".vscode", ".vs", "node_modules", ".yarn", "target", "dist", "build", "vendor"]`를 선택 제외 목록으로 씁니다. 저장소 설정을 처음 생성할 때는 공통 디렉터리와 감지한 프로젝트 유형별 재귀 glob을 대신 기록합니다.
+
+`[]`는 선택 제외 목록을 비웁니다. `find`와 `grep`은 `include_ignored: true`로 선택 규칙을 건너뛸 수 있지만 VCS 디렉터리, `.codemap`, `.codemap-index`, 실제 색인 디렉터리는 항상 제외합니다. 경로를 직접 지정하는 `read`에는 디렉터리 제외 규칙이 적용되지 않습니다.
 
 | 패턴 | 일치 범위 |
 | --- | --- |
@@ -191,7 +212,7 @@ exceptions = [{ rule_id = "custom.acme", value = "ACME_EXAMPLE" }]
 | --- | --- | --- | --- | --- |
 | `[output.jev].enabled` | bool | `true`, `false` | `false` | [Jev 필터](#jev-필터) 활성화 |
 | `[output.jev].scope` | 문자열 배열 | `[]` 또는 `"search"`, `"read"`, `"grep"` 조합 | `["search", "read", "grep"]` | Jev 활성화 시 필터링할 도구 목록 |
-| `[output.jev].model` | 문자열 | `"jev-1.14.0"` 또는 `<제작사>/<모델>` ([판정 모델](#openrouter-판정-모델)) | `"jev-1.14.0"` | 판정 모델 ID(`jev-*`는 TypeSafe, `author/slug`는 OpenRouter) |
+| `[output.jev].model` | 문자열 | `jev-<버전>` 또는 `<제작사>/<모델>` ([판정 모델](#openrouter-판정-모델)) | `"jev-1.14.0"` | TypeSafe 버전 또는 OpenRouter의 고정 모델 ID(별칭 불가) |
 | `[output.jev].timeout_ms` | 정수(ms) | `1`–`604800000` (최대 7일) | `45000` | 호출당 Jev 요청 제한 시간 |
 | `[output.jev].max_in_flight_requests` | 정수 | `1`–`8` | `8` | Jev 호출당 최대 동시 HTTP 요청 수 |
 | `[output.jev].request_spacing_ms` | 정수(ms) | `100`–`604800000` | `100` | Jev 배치 요청 간 최소 간격 |
@@ -202,15 +223,21 @@ exceptions = [{ rule_id = "custom.acme", value = "ACME_EXAMPLE" }]
 <details class="cfg-details" id="jev-필터">
 <summary>Jev `auth.toml` 설정 및 OpenRouter 판정 모델 15종</summary>
 
-`auth.toml`(또는 `TYPESAFE_API_KEY` / `OPENROUTER_API_KEY` 환경 변수)에 API 키를 저장하고 `config.toml`에서 `[output.jev]`를 활성화합니다.
+Jev는 작업 요청과 판정할 코드를 선택한 제공자에게 보냅니다. 서버는 TypeSafe(`[jev]`) 또는 OpenRouter(`[openrouter]`)의 API 키를 저장소 `auth.toml`, 전역 `auth.toml`, 환경 변수(각각 `TYPESAFE_API_KEY`, `OPENROUTER_API_KEY`) 순으로 찾습니다. 사용할 제공자의 예시 값을 실제 키로 바꾸세요.
 
 ```toml
-# .codemap/auth.toml
+# .codemap/auth.toml — TypeSafe
 [jev]
 api_key = "[REDACTED]"
+```
+
+```toml
+# .codemap/auth.toml — OpenRouter
 [openrouter]
 api_key = "[REDACTED]"
 ```
+
+`config.toml`에서 다음 TypeSafe 버전을 쓰거나 `model`을 아래 표의 OpenRouter ID로 바꾸세요.
 
 ```toml
 # .codemap/config.toml
@@ -219,6 +246,8 @@ enabled = true
 scope = ["search", "read", "grep"]
 model = "jev-1.14.0"
 ```
+
+`enabled = true`이고 `scope`가 비어 있지 않다면 대상 도구를 처음 호출하기 전과 작업이 바뀔 때마다 `initial_instructions`의 `task`에 전체 요청을 전달하세요. 클라이언트에 `task` 인자가 보이지 않으면 다시 연결하세요. 작업 요청이 없으면 오류가 나고, API 키가 없거나 제공자 요청이 실패하면 필터링 전 결과를 반환합니다.
 
 <div id="openrouter-판정-모델" data-peek-block data-peek-title="OpenRouter 판정 모델">
 
@@ -251,7 +280,7 @@ model = "jev-1.14.0"
 | `[global_instructions].enabled` | bool | `true`, `false` | `false` | 클라이언트 전역 지침 파일에 탐색 안내 자동 관리([전역 지침](#전역-지침), 전역 설정 전용) |
 | `[related_terms].enabled` | bool | `true`, `false` | `false` | `synonyms` 도구 활성화 |
 | `[related_terms].dataset_path` | 문자열 | 미지정 또는 비어 있지 않은 파일 경로 | 미지정 | 다운로드 대신 사용할 로컬 뜻 사전 파일 경로 |
-| `[update].config_auto_update` | bool | `true`, `false` | `true` | `mcp` 시작 시 빠진 저장소 `config.toml`/`auth.toml` 템플릿 생성 |
+| `[update].config_auto_update` | bool | `true`, `false` | `true` | `mcp` 시작 시 저장소에 없는 `config.toml`·`auth.toml`을 생성하고 설정 스키마 갱신. `[index].mode`가 `"off"`이거나 저장소 밖에서 `"auto"`이면 두 작업 모두 생략 |
 
 <details class="cfg-details" id="전역-지침">
 <summary>클라이언트별 전역 지침 파일 경로 (`[global_instructions].enabled`)</summary>
@@ -269,7 +298,7 @@ model = "jev-1.14.0"
 
 ## 설정 옵션에 따른 출력 차이
 
-`grafana/grafana` 기준으로 왼쪽에 **기본값 출력**, 오른쪽에 **변경 시 출력**을 나란히 배치했습니다. 여러 옵션을 동시에 조합한 결과는 [플레이그라운드](/ko/playground/)에서 확인할 수 있습니다.
+`grafana/grafana`를 예로 들어 기본 설정과 옵션 변경 후의 출력을 비교합니다. [플레이그라운드](/ko/playground/)에서 여러 옵션을 조합해 볼 수 있습니다.
 
 <div class="cfg-diff-list">
 
@@ -367,7 +396,7 @@ authHeader := "Bearer [REDACTED]"
 adminPassword := "*****"
 dsn := "postgres://grafana:********@10.24.8.15:5432/grafana"
 webhookSigningKey := "whsec_live_98a7bc65d4ef3210"
-serviceToken := "glsa_8Kp2Lm9Qx4Vz7Rn1Yt6Bc3Df"
+serviceRef := "glsa_8Kp2Lm9Qx4Vz7Rn1Yt6Bc3Df"
 fromAddr := "alerts@grafana.example.com"
 ```
 
@@ -379,7 +408,7 @@ authHeader := "Bearer [REDACTED]"
 adminPassword := "*****"
 dsn := "postgres://grafana:********@[REDACTED]:5432/grafana"
 webhookSigningKey := "[REDACTED]"
-serviceToken := "glsa_[REDACTED]"
+serviceRef := "glsa_[REDACTED]"
 fromAddr := "[REDACTED]"
 ```
 
@@ -396,6 +425,9 @@ fromAddr := "[REDACTED]"
 
 ```json
 { "name": "initial_instructions", "arguments": { "task": "대시보드 저장 시 버전 충돌 오류가 반환되는 경로 확인" } }
+```
+
+```json
 { "name": "search", "arguments": { "query": "DashboardServiceImpl SaveDashboard DeleteDashboard", "workspace_scope": "pkg" } }
 ```
 
@@ -433,7 +465,7 @@ fromAddr := "[REDACTED]"
 </ConfigDiffCard>
 
 <ConfigDiffCard
-    title="6. 중복 구간 접기"
+    title="6. 중복 구간 접기 (설정 키가 아닌 MCP 인자)"
     keys={["include_seen"]}
     defaultLabel="기본값 (include_seen: false 또는 생략)"
     changedLabel="변경 시 (include_seen: true)"
@@ -463,7 +495,7 @@ fromAddr := "[REDACTED]"
 이전 키도 계속 인식되며, 같은 파일에 두 키가 함께 있으면 현재 키가 우선합니다.
 
 <details class="cfg-details">
-<summary>이전 설정 키 17개 매핑 표 열기</summary>
+<summary>주요 이전 설정 키와 현재 키</summary>
 
 | 이전 키 | 현재 키 |
 | --- | --- |
@@ -471,6 +503,8 @@ fromAddr := "[REDACTED]"
 | `search.search_detail_byte_cap` | `output.search.max_bytes` |
 | `tool_output.read_output_byte_cap` | `output.read.max_bytes` |
 | `caller_context.caller_context_default` | `output.context.is_enabled` |
+| `index.index_mode` | `index.mode` |
+| `index.index_auto_max_files` | `index.auto_max_files` |
 | `index.index_path` | `index.path` |
 | `index.max_file_size` | `index.max_file_bytes` |
 | `refresh.watch` | `index.refresh.watch` |
@@ -484,6 +518,7 @@ fromAddr := "[REDACTED]"
 | `event_navigation.*` | `output.event_navigation.*` |
 | `analysis.macro_expansion.*` | `output.macro_expansion.*` |
 | `analysis.event_navigation.*` | `output.event_navigation.*` |
+| `analysis.jev.*` | `output.jev.*` |
 
 </details>
 

@@ -1,380 +1,309 @@
-import type { CopyFeedbackMessages } from "@shared/ui";
-import type { InspectorRenderContext } from "./dom-renderer";
-import type { DiffLine, PgLocale, PgState, PgUiLabels, TomlToken, ToolRender } from "./types";
+import { bindCopyButtons, bindRovingTablist } from "@shared/ui";
+import { renderInspectorStream, renderTomlLines } from "./dom-renderer";
+import { readPlaygroundForm, resetSingleSetting, writePlaygroundForm } from "./form-codec";
+import { DEFAULT_STATE, PRESETS } from "./i18n";
+import { buildTomlConfig } from "./toml-builder";
+import { simulateToolOutputs } from "./tool-simulator";
+import type { PgLocale, PgState, PgUiLabels, ToolRender } from "./types";
 
-export interface PlaygroundDependencies {
-    defaultState: PgState;
-    presets: Record<string, Partial<PgState>>;
-    bindCopyButtons: (root: HTMLElement, targetSelector: string, messages: CopyFeedbackMessages) => void;
-    bindRovingTablist: (
-        root: ParentNode,
-        tabSelector: string,
-        getTabValue: (tab: HTMLButtonElement) => string,
-        onSelect: (value: string) => void,
-    ) => void;
-    readForm: (form: HTMLFormElement) => PgState;
-    writeForm: (form: HTMLFormElement, state: PgState) => void;
-    resetSetting: (form: HTMLFormElement, key: keyof PgState, defaultState: PgState) => void;
-    buildToml: (
-        state: PgState,
-        defaultState: PgState,
-        locale: PgLocale,
-        mode: "diff" | "full",
-    ) => { lines: string[]; modifiedKeys: Set<string> };
-    tokenizeToml: (line: string) => TomlToken;
-    simulateOutputs: (state: PgState, locale: PgLocale) => ToolRender[];
-    computeDiff: (base: string[], curr: string[]) => DiffLine[];
-    renderToml: (target: HTMLElement, lines: string[], tokenize: (line: string) => TomlToken) => void;
-    renderStream: (panel: HTMLElement, ctx: InspectorRenderContext) => void;
+function selectTab(root: HTMLElement, attr: string, value: string, panel: HTMLElement): void {
+    for (const tab of root.querySelectorAll<HTMLButtonElement>(`[${attr}]`)) {
+        const active = tab.getAttribute(attr) === value;
+        if (tab.getAttribute("aria-selected") !== String(active)) {
+            tab.setAttribute("aria-selected", String(active));
+            tab.tabIndex = active ? 0 : -1;
+        }
+        if (active) {
+            tab.id = `${panel.id}-${value}`;
+            panel.setAttribute("aria-labelledby", tab.id);
+        }
+    }
 }
 
-export function mountConfigPlayground(deps: PlaygroundDependencies): void {
+function revealInPane(pane: HTMLElement, target: HTMLElement, inset = 0): void {
+    if (pane.scrollHeight <= pane.clientHeight) return;
+    const bounds = pane.getBoundingClientRect();
+    const { top, bottom, height } = target.getBoundingClientRect();
+    if (top < bounds.top + inset || bottom > bounds.bottom) {
+        pane.scrollTop += top - bounds.top - Math.max(inset, (bounds.height - height) / 2);
+    }
+}
+
+export function mountConfigPlayground(): void {
     if (customElements.get("codemap-config-playground")) return;
 
     class CodemapConfigPlayground extends HTMLElement {
-        #locale: PgLocale = "ko";
-        #ui: Partial<PgUiLabels> = {};
+        #locale!: PgLocale;
+        #ui!: PgUiLabels;
+        #form!: HTMLFormElement;
+        #settings!: HTMLElement;
+        #filter!: HTMLInputElement;
+        #panel!: HTMLElement;
+        #emptyFilter!: HTMLElement;
+        #toml!: HTMLElement;
+        #telemetry!: HTMLElement;
         #tomlMode: "diff" | "full" = "diff";
-        #tomlExpanded = false;
         #selectedCat = "all";
-        #filterQuery = "";
         #selectedTab = "all";
         #viewMode: "output" | "diff" = "diff";
         #changedToolsOnly = false;
         #baselineOutputs = new Map<string, ToolRender>();
-        #spotlightTimer: number | null = null;
+        #spotlightTimer?: number;
 
         connectedCallback(): void {
             const raw = this.dataset.pg;
-            if (!raw) return;
-            const parsed = JSON.parse(raw) as { locale: PgLocale; ui: Partial<PgUiLabels> };
+            if (!raw || this.#form) return;
+            const form = this.querySelector<HTMLFormElement>("[data-pg-form]");
+            const settings = this.querySelector<HTMLElement>("#pg-settings");
+            const filter = this.querySelector<HTMLInputElement>("[data-key-filter]");
+            const emptyFilter = this.querySelector<HTMLElement>("[data-empty-filter]");
+            const panel = this.querySelector<HTMLElement>("[data-outputs-panel]");
+            const toml = this.querySelector<HTMLElement>("[data-toml-out]");
+            const telemetry = this.querySelector<HTMLElement>("[data-telemetry]");
+            if (!form || !settings || !filter || !emptyFilter || !panel || !toml || !telemetry) return;
+
+            const parsed = JSON.parse(raw) as { locale: PgLocale; ui: PgUiLabels };
             this.#locale = parsed.locale;
             this.#ui = parsed.ui;
-
-            for (const item of deps.simulateOutputs(deps.defaultState, this.#locale)) {
+            this.#form = form;
+            this.#settings = settings;
+            this.#filter = filter;
+            this.#emptyFilter = emptyFilter;
+            this.#panel = panel;
+            this.#toml = toml;
+            this.#telemetry = telemetry;
+            for (const item of simulateToolOutputs(DEFAULT_STATE, this.#locale)) {
                 this.#baselineOutputs.set(item.id, item);
             }
-
-            this.#wireControls();
-            deps.bindCopyButtons(this, "[data-toml-out]", {
-                copied: this.#ui.copiedMsg ?? "Copied",
-                failed: this.#ui.copyFailedMsg ?? "Copy failed",
+            this.#bindSettings();
+            this.#bindViews();
+            bindCopyButtons(this, "[data-toml-out]", {
+                copied: this.#ui.copiedMsg,
+                failed: this.#ui.copyFailedMsg,
             });
+            this.#selectCategory("all");
+            this.#selectTool("all");
             this.#render();
         }
 
-        #selectToolTabUI(toolId: string): void {
+        #selectCategory(category: string): void {
+            this.#selectedCat = category;
+            selectTab(this, "data-cat-btn", category, this.#settings);
+            this.#applySettingFilters();
+        }
+
+        #selectTool(toolId: string, changedOnly = false): void {
             this.#selectedTab = toolId;
-            for (const tab of Array.from(this.querySelectorAll<HTMLButtonElement>("[data-tool-tab]"))) {
-                const active = (tab.dataset.toolTab ?? "") === toolId;
-                tab.setAttribute("aria-selected", String(active));
-                tab.tabIndex = active ? 0 : -1;
-            }
+            this.#changedToolsOnly = changedOnly;
+            this.querySelector("[data-changed-only]")?.setAttribute("aria-pressed", String(changedOnly));
+            selectTab(this, "data-tool-tab", toolId, this.#panel);
+            this.#panel.scrollTop = 0;
         }
 
         #spotlightTool(toolId: string): void {
-            const panel = this.querySelector<HTMLElement>("[data-outputs-panel]");
-            const card = panel?.querySelector<HTMLElement>(`[data-tool-card="${toolId}"]`);
-            if (!panel || !card) return;
-
-            for (const prev of Array.from(panel.querySelectorAll(".wb-panel.is-spotlight"))) {
-                prev.classList.remove("is-spotlight");
-            }
-            card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            const card = this.#panel.querySelector<HTMLElement>(`[data-tool-card="${toolId}"]`);
+            if (!card) return;
+            revealInPane(this.#panel, card);
             card.classList.add("is-spotlight");
-            if (this.#spotlightTimer) window.clearTimeout(this.#spotlightTimer);
-            this.#spotlightTimer = window.setTimeout(() => {
-                card.classList.remove("is-spotlight");
-            }, 900);
+            window.clearTimeout(this.#spotlightTimer);
+            this.#spotlightTimer = window.setTimeout(() => card.classList.remove("is-spotlight"), 900);
         }
 
-        #wireControls(): void {
-            const form = this.querySelector<HTMLFormElement>("[data-pg-form]");
-
-            const handleSettingMutation = (target: EventTarget | null) => {
-                this.#clearActivePreset();
-                const row = target instanceof Element ? target.closest<HTMLElement>(".wb-row") : null;
-                const affected = (row?.dataset.affectedTools ?? "")
-                    .split(",")
-                    .map((x) => x.trim())
-                    .filter(Boolean);
-
-                if (affected.length > 0 && this.#selectedTab !== "all" && !affected.includes(this.#selectedTab)) {
-                    this.#selectToolTabUI(affected[0]);
-                }
-
-                const changedSet = this.#render();
-                const focusTarget = affected.find((id) => changedSet.has(id)) ?? affected[0] ?? null;
-                if (focusTarget) {
-                    this.#spotlightTool(focusTarget);
-                }
-            };
-
-            form?.addEventListener("change", (e) => handleSettingMutation(e.target));
-            form?.addEventListener("submit", (e) => e.preventDefault());
-
-            for (const resetRowBtn of Array.from(this.querySelectorAll<HTMLButtonElement>("[data-reset-row]"))) {
-                resetRowBtn.addEventListener("click", (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (!form) return;
-                    const key = resetRowBtn.dataset.resetRow as keyof PgState | undefined;
-                    if (!key) return;
-                    deps.resetSetting(form, key, deps.defaultState);
-                    this.#clearActivePreset();
-                    this.#render();
-                });
+        #applyPreset(key: string): void {
+            writePlaygroundForm(this.#form, { ...DEFAULT_STATE, ...PRESETS[key] });
+            this.#filter.value = "";
+            this.#selectCategory("all");
+            this.#selectTool("all");
+            const changed = this.#render();
+            const firstRow = this.#form.querySelector<HTMLElement>(".wb-row.is-modified");
+            if (firstRow) {
+                const heading = firstRow.parentElement?.querySelector<HTMLElement>(".wb-group-hdr");
+                revealInPane(this.#settings, firstRow, heading?.offsetHeight);
             }
+            const firstTool = changed.values().next().value;
+            if (firstTool) this.#spotlightTool(firstTool);
+        }
 
-            for (const jumpBtn of Array.from(this.querySelectorAll<HTMLButtonElement>("[data-jump-tool]"))) {
-                jumpBtn.addEventListener("click", () => {
-                    const toolId = jumpBtn.dataset.jumpTool;
-                    if (!toolId) return;
-                    this.#selectToolTabUI(toolId);
-                    this.#render();
-                    this.#spotlightTool(toolId);
-                });
-            }
-
-            const presetBtns = Array.from(this.querySelectorAll<HTMLButtonElement>("[data-preset]"));
-            for (const btn of presetBtns) {
-                btn.addEventListener("click", () => {
-                    if (!form) return;
-                    const key = btn.dataset.preset ?? "default";
-                    const next: PgState = {
-                        ...deps.defaultState,
-                        piiEntities: [...deps.defaultState.piiEntities],
-                        jevScope: [...deps.defaultState.jevScope],
-                        ...(deps.presets[key] ?? {}),
-                    };
-                    deps.writeForm(form, next);
-                    for (const b of presetBtns) b.classList.toggle("is-active", b === btn);
-                    this.#selectedCat = "all";
-                    for (const catTab of Array.from(this.querySelectorAll<HTMLButtonElement>("[data-cat-btn]"))) {
-                        const isAll = catTab.dataset.catBtn === "all";
-                        catTab.setAttribute("aria-selected", String(isAll));
-                        catTab.tabIndex = isAll ? 0 : -1;
-                    }
-                    this.#applySettingFilters();
-                    this.#selectToolTabUI("all");
-                    const changedSet = this.#render();
-
-                    const settingsPane = this.querySelector<HTMLElement>(".wb-settings");
-                    const firstModRow = settingsPane?.querySelector<HTMLElement>(".wb-row.is-modified");
-                    if (firstModRow) {
-                        firstModRow.scrollIntoView({ behavior: "smooth", block: "center" });
-                    } else {
-                        settingsPane?.scrollTo({ top: 0, behavior: "smooth" });
-                    }
-
-                    const panel = this.querySelector<HTMLElement>("[data-outputs-panel]");
-                    panel?.scrollTo({ top: 0, behavior: "smooth" });
-                    const firstChanged = Array.from(changedSet)[0];
-                    if (firstChanged) this.#spotlightTool(firstChanged);
-                });
-            }
-
-            this.querySelector<HTMLButtonElement>("[data-reset]")?.addEventListener("click", () => {
-                if (!form) return;
-                deps.writeForm(form, {
-                    ...deps.defaultState,
-                    piiEntities: [],
-                    jevScope: ["search", "read", "grep"],
-                });
-                for (const b of presetBtns) {
-                    b.classList.toggle("is-active", b.dataset.preset === "default");
+        #bindSettings(): void {
+            this.#form.addEventListener("submit", (event) => event.preventDefault());
+            this.#form.addEventListener("change", ({ target }) => {
+                if (!(target instanceof Element)) return;
+                const row = target.closest<HTMLElement>("[data-setting]");
+                const affected = row?.dataset.affectedTools?.split(",").filter(Boolean) ?? [];
+                if (affected.length && this.#selectedTab !== "all" && !affected.includes(this.#selectedTab)) {
+                    this.#selectTool(affected[0]);
                 }
-                this.#changedToolsOnly = false;
-                this.querySelector("[data-changed-only]")?.setAttribute("aria-pressed", "false");
-                this.#selectToolTabUI("all");
-                this.#render();
+                const changed = this.#render();
+                const tool =
+                    this.#selectedTab === "all"
+                        ? (affected.find((id) => changed.has(id)) ?? affected[0])
+                        : this.#selectedTab;
+                if (tool && affected.length) this.#spotlightTool(tool);
             });
 
-            deps.bindRovingTablist(
+            for (const button of this.querySelectorAll<HTMLButtonElement>("[data-reset-row]")) {
+                button.addEventListener("click", () => {
+                    const key = button.dataset.resetRow;
+                    if (!key || !Object.hasOwn(DEFAULT_STATE, key)) return;
+                    resetSingleSetting(this.#form, key as keyof PgState, DEFAULT_STATE);
+                    const row = button.closest("[data-setting]");
+                    const control =
+                        row?.querySelector<HTMLElement>("input:checked, select") ??
+                        row?.querySelector<HTMLInputElement>("input");
+                    control?.focus({ preventScroll: true });
+                    this.#render();
+                });
+            }
+
+            for (const button of this.querySelectorAll<HTMLButtonElement>("[data-jump-tool]")) {
+                button.addEventListener("click", () => {
+                    const tool = button.dataset.jumpTool;
+                    if (!tool) return;
+                    this.#selectTool(tool);
+                    this.#render();
+                    this.#spotlightTool(tool);
+                    this.#panel.focus({ preventScroll: true });
+                    this.#panel.scrollIntoView({ block: "nearest" });
+                });
+            }
+
+            for (const button of this.querySelectorAll<HTMLButtonElement>("[data-preset]")) {
+                button.addEventListener("click", () => this.#applyPreset(button.dataset.preset ?? "default"));
+            }
+            this.querySelector("[data-reset]")?.addEventListener("click", () => this.#applyPreset("default"));
+            this.#filter.addEventListener("input", () => this.#applySettingFilters());
+            bindRovingTablist(
                 this,
                 "[data-cat-btn]",
                 (tab) => tab.dataset.catBtn ?? "all",
-                (cat) => {
-                    this.#selectedCat = cat;
-                    this.#applySettingFilters();
-                },
+                (cat) => this.#selectCategory(cat),
             );
+        }
 
-            const searchInput = this.querySelector<HTMLInputElement>("[data-key-filter]");
-            searchInput?.addEventListener("input", () => {
-                this.#filterQuery = searchInput.value.trim().toLowerCase();
-                this.#applySettingFilters();
+        #bindViews(): void {
+            const tomlModes = this.querySelectorAll<HTMLButtonElement>("[data-toml-mode]");
+            for (const button of tomlModes) {
+                button.addEventListener("click", () => {
+                    this.#tomlMode = button.dataset.tomlMode === "full" ? "full" : "diff";
+                    for (const mode of tomlModes) mode.setAttribute("aria-pressed", String(mode === button));
+                    this.#renderToml(readPlaygroundForm(this.#form));
+                });
+            }
+            const expand = this.querySelector<HTMLButtonElement>("[data-toml-expand]");
+            const dock = this.querySelector<HTMLElement>("[data-toml-dock]");
+            expand?.addEventListener("click", () => {
+                if (!dock) return;
+                const expanded = dock.classList.toggle("is-expanded");
+                expand.setAttribute("aria-expanded", String(expanded));
+                expand.textContent = expanded ? this.#ui.collapseToml : this.#ui.expandToml;
             });
 
-            const modeBtns = Array.from(this.querySelectorAll<HTMLButtonElement>("[data-toml-mode]"));
-            for (const btn of modeBtns) {
-                btn.addEventListener("click", () => {
-                    this.#tomlMode = (btn.dataset.tomlMode as "diff" | "full") ?? "diff";
-                    for (const b of modeBtns) b.setAttribute("aria-pressed", String(b === btn));
+            const views = this.querySelectorAll<HTMLButtonElement>("[data-view-mode]");
+            for (const button of views) {
+                button.addEventListener("click", () => {
+                    this.#viewMode = button.dataset.viewMode === "output" ? "output" : "diff";
+                    for (const mode of views) mode.setAttribute("aria-pressed", String(mode === button));
                     this.#render();
                 });
             }
-
-            const expandBtn = this.querySelector<HTMLButtonElement>("[data-toml-expand]");
-            const tomlDock = this.querySelector<HTMLElement>("[data-toml-dock]");
-            expandBtn?.addEventListener("click", () => {
-                this.#tomlExpanded = !this.#tomlExpanded;
-                expandBtn.setAttribute("aria-pressed", String(this.#tomlExpanded));
-                expandBtn.textContent = this.#tomlExpanded
-                    ? (this.#ui.collapseToml ?? "Compact")
-                    : (this.#ui.expandToml ?? "Expand");
-                tomlDock?.classList.toggle("is-expanded", this.#tomlExpanded);
-            });
-
-            const viewBtns = Array.from(this.querySelectorAll<HTMLButtonElement>("[data-view-mode]"));
-            for (const btn of viewBtns) {
-                btn.addEventListener("click", () => {
-                    this.#viewMode = (btn.dataset.viewMode as "output" | "diff") ?? "diff";
-                    for (const b of viewBtns) b.setAttribute("aria-pressed", String(b === btn));
-                    this.#render();
-                });
-            }
-
-            const changedPill = this.querySelector<HTMLButtonElement>("[data-changed-only]");
-            changedPill?.addEventListener("click", () => {
-                this.#changedToolsOnly = !this.#changedToolsOnly;
-                changedPill.setAttribute("aria-pressed", String(this.#changedToolsOnly));
+            this.querySelector("[data-changed-only]")?.addEventListener("click", () => {
+                this.#selectTool("all", !this.#changedToolsOnly);
                 this.#render();
             });
-
-            deps.bindRovingTablist(
+            bindRovingTablist(
                 this,
                 "[data-tool-tab]",
                 (tab) => tab.dataset.toolTab ?? "all",
                 (toolId) => {
-                    this.#selectedTab = toolId;
+                    this.#selectTool(toolId);
                     this.#render();
                 },
             );
         }
 
         #applySettingFilters(): void {
-            const groups = Array.from(this.querySelectorAll<HTMLElement>("[data-cat-group]"));
+            const query = this.#filter.value.trim().toLowerCase();
             let anyVisible = false;
-
-            for (const grp of groups) {
-                const cat = grp.dataset.catGroup ?? "";
-                const catMatch = this.#selectedCat === "all" || this.#selectedCat === cat;
-                const rows = Array.from(grp.querySelectorAll<HTMLElement>(".wb-row"));
-                let groupVisible = 0;
-
-                for (const r of rows) {
-                    const hay = `${r.dataset.keywords ?? ""} ${r.textContent ?? ""}`.toLowerCase();
-                    const qMatch = !this.#filterQuery || hay.includes(this.#filterQuery);
-                    const show = catMatch && qMatch;
-                    r.hidden = !show;
-                    if (show) groupVisible++;
+            for (const group of this.#form.querySelectorAll<HTMLElement>("[data-cat-group]")) {
+                const matches = this.#selectedCat === "all" || this.#selectedCat === group.dataset.catGroup;
+                let groupVisible = false;
+                for (const row of group.querySelectorAll<HTMLElement>("[data-setting]")) {
+                    const text = `${row.dataset.keywords} ${row.textContent}`.toLowerCase();
+                    row.hidden = !matches || !text.includes(query);
+                    if (!row.hidden) groupVisible = true;
                 }
-
-                grp.hidden = groupVisible === 0;
-                if (groupVisible > 0) anyVisible = true;
+                group.hidden = !groupVisible;
+                if (groupVisible) anyVisible = true;
             }
-
-            const emptyEl = this.querySelector<HTMLElement>("[data-empty-filter]");
-            if (emptyEl) emptyEl.hidden = anyVisible;
+            this.#emptyFilter.hidden = anyVisible;
+            this.#settings.scrollTop = 0;
         }
 
-        #clearActivePreset(): void {
-            for (const b of Array.from(this.querySelectorAll<HTMLButtonElement>("[data-preset]"))) {
-                b.classList.remove("is-active");
-            }
+        #renderToml(state: PgState): Set<string> {
+            const { lines, modifiedKeys } = buildTomlConfig(state, DEFAULT_STATE, this.#locale, this.#tomlMode);
+            renderTomlLines(this.#toml, lines);
+            return modifiedKeys;
         }
 
         #render(): Set<string> {
-            const form = this.querySelector<HTMLFormElement>("[data-pg-form]");
-            const state = form ? deps.readForm(form) : { ...deps.defaultState };
-
-            const { lines: tomlLines, modifiedKeys } = deps.buildToml(
-                state,
-                deps.defaultState,
-                this.#locale,
-                this.#tomlMode,
-            );
-            const tomlOut = this.querySelector<HTMLElement>("[data-toml-out]");
-            if (tomlOut) deps.renderToml(tomlOut, tomlLines, deps.tokenizeToml);
-
-            for (const row of Array.from(this.querySelectorAll<HTMLElement>(".wb-row[data-setting]"))) {
-                const k = row.dataset.setting ?? "";
-                row.classList.toggle("is-modified", modifiedKeys.has(k));
+            const state = readPlaygroundForm(this.#form);
+            const modifiedKeys = this.#renderToml(state);
+            for (const row of this.#form.querySelectorAll<HTMLElement>("[data-setting]")) {
+                row.classList.toggle("is-modified", modifiedKeys.has(row.dataset.setting ?? ""));
+            }
+            for (const button of this.querySelectorAll<HTMLButtonElement>("[data-preset]")) {
+                const preset = PRESETS[button.dataset.preset ?? "default"];
+                const keys = Object.keys(preset) as (keyof PgState)[];
+                const active =
+                    keys.every((key) => JSON.stringify(preset[key]) === JSON.stringify(state[key])) &&
+                    [...modifiedKeys].every((key) => key in preset);
+                button.setAttribute("aria-pressed", String(active));
             }
 
-            const currentOutputs = deps.simulateOutputs(state, this.#locale);
+            const outputs = simulateToolOutputs(state, this.#locale);
             const changedSet = new Set<string>();
             const byteDeltas = new Map<string, number>();
-            const enc = new TextEncoder();
-
-            for (const item of currentOutputs) {
+            const encoder = new TextEncoder();
+            for (const item of outputs) {
                 const base = this.#baselineOutputs.get(item.id);
                 if (!base) continue;
-                const curBytes = enc.encode(item.lines.join("\n")).length;
-                const baseBytes = enc.encode(base.lines.join("\n")).length;
-                byteDeltas.set(item.id, curBytes - baseBytes);
-
-                const pChanged = JSON.stringify(base.params) !== JSON.stringify(item.params);
-                if (pChanged || base.lines.join("\n") !== item.lines.join("\n")) {
+                const current = item.lines.join("\n");
+                const original = base.lines.join("\n");
+                byteDeltas.set(item.id, encoder.encode(current).length - encoder.encode(original).length);
+                if (current !== original || JSON.stringify(base.params) !== JSON.stringify(item.params)) {
                     changedSet.add(item.id);
                 }
             }
 
-            const telemetry = this.querySelector<HTMLElement>("[data-telemetry]");
-            if (telemetry) {
-                if (modifiedKeys.size === 0) {
-                    telemetry.textContent = this.#ui.defaultBadge ?? "All defaults";
-                    telemetry.classList.remove("is-active");
-                } else {
-                    telemetry.textContent = (this.#ui.statusFmt ?? "{m} modified · {t}/7 tools")
-                        .replace("{m}", String(modifiedKeys.size))
-                        .replace("{t}", String(changedSet.size));
-                    telemetry.classList.add("is-active");
-                }
+            const telemetry = this.#telemetry;
+            const status =
+                modifiedKeys.size === 0
+                    ? this.#ui.defaultBadge
+                    : this.#ui.statusFmt
+                          .replace("{m}", String(modifiedKeys.size))
+                          .replace("{t}", String(changedSet.size));
+            if (telemetry.textContent !== status) telemetry.textContent = status;
+            telemetry.classList.toggle("is-active", modifiedKeys.size > 0);
+            for (const tab of this.querySelectorAll<HTMLButtonElement>("[data-tool-tab]")) {
+                const id = tab.dataset.toolTab ?? "all";
+                tab.classList.toggle("has-diff", changedSet.has(id));
+                const delta = byteDeltas.get(id) ?? 0;
+                tab.title = delta ? `${id} (${delta < 0 ? delta : `+${delta}`} B)` : "";
             }
 
-            for (const tab of Array.from(this.querySelectorAll<HTMLButtonElement>("[data-tool-tab]"))) {
-                const tid = tab.dataset.toolTab ?? "";
-                if (tid === "all") continue;
-                const isMod = changedSet.has(tid);
-                tab.classList.toggle("has-diff", isMod);
-                const d = byteDeltas.get(tid) ?? 0;
-                tab.title = isMod && d !== 0 ? `${tid} (${d < 0 ? d : `+${d}`} B)` : "";
-            }
-            const allLabel = this.querySelector<HTMLElement>("[data-all-tab-label]");
-            if (allLabel) {
-                allLabel.textContent =
-                    changedSet.size > 0
-                        ? this.#locale === "ko"
-                            ? `전체 (${changedSet.size}/7)`
-                            : `All (${changedSet.size}/7)`
-                        : (this.#ui.tabAll ?? "All 7");
-            }
-
-            const panel = this.querySelector<HTMLElement>("[data-outputs-panel]");
-            if (!panel) return changedSet;
-
-            const visibleTools = currentOutputs.filter((item) => {
-                if (this.#selectedTab !== "all") return item.id === this.#selectedTab;
-                if (this.#changedToolsOnly) return changedSet.has(item.id);
-                return true;
+            const tools = outputs.filter(({ id }) => {
+                if (this.#selectedTab !== "all") return id === this.#selectedTab;
+                return !this.#changedToolsOnly || changedSet.has(id);
             });
-
-            if (this.#selectedTab === "all" && changedSet.size > 0 && !this.#changedToolsOnly) {
-                visibleTools.sort((a, b) => Number(changedSet.has(b.id)) - Number(changedSet.has(a.id)));
-            }
-
-            deps.renderStream(panel, {
-                tools: visibleTools,
+            tools.sort((a, b) => Number(changedSet.has(b.id)) - Number(changedSet.has(a.id)));
+            renderInspectorStream(this.#panel, {
+                tools,
                 baselineOutputs: this.#baselineOutputs,
                 changedSet,
                 byteDeltas,
                 viewMode: this.#viewMode,
                 ui: this.#ui,
-                computeDiff: deps.computeDiff,
             });
-
             return changedSet;
         }
     }

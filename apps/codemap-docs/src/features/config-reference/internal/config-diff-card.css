@@ -14,6 +14,7 @@
 
 .cfg-diff-hdr {
     display: flex;
+    overflow-wrap: anywhere;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
@@ -91,6 +92,11 @@
     padding: 0.4rem 1rem;
     border-block-end: 1px solid var(--cm-border-subtle);
     background: var(--cm-bg-subtle);
+}
+
+.cfg-diff-col-hdr .cm-badge {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .cfg-diff-col-body {

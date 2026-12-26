@@ -9,6 +9,7 @@ function computeXCoords(count: number, padLeft: number, plotW: number, inset: nu
 }
 
 function getV100Series(isKo: boolean): BenchmarkSeries[] {
+    const uncachedLabel = isKo ? "비캐시" : "uncached";
     return [
         {
             id: "codemap-search",
@@ -18,11 +19,9 @@ function getV100Series(isKo: boolean): BenchmarkSeries[] {
             width: 2.75,
             primary: true,
             acc: [88.9, 89.8, 90.7],
-            accDetail: ["88.9% (96/108)", "89.8% (97/108)", "90.7% (98/108)"],
+            fulfilled: ["96/108", "97/108", "98/108"],
             tok: [946, 829, 1333],
-            tokDetail: isKo
-                ? ["946k (비캐시 98k)", "829k (비캐시 101k)", "1,333k (비캐시 133k)"]
-                : ["946k (uncached 98k)", "829k (uncached 101k)", "1,333k (uncached 133k)"],
+            uncached: [98, 101, 133],
         },
         {
             id: "graphify",
@@ -32,11 +31,9 @@ function getV100Series(isKo: boolean): BenchmarkSeries[] {
             width: 2,
             primary: false,
             acc: [86.1, 81.5, 87.0],
-            accDetail: ["86.1% (93/108)", "81.5% (88/108)", "87.0% (94/108)"],
+            fulfilled: ["93/108", "88/108", "94/108"],
             tok: [1008, 746, 1183],
-            tokDetail: isKo
-                ? ["1,008k (비캐시 93k)", "746k (비캐시 93k)", "1,183k (비캐시 108k)"]
-                : ["1,008k (uncached 93k)", "746k (uncached 93k)", "1,183k (uncached 108k)"],
+            uncached: [93, 93, 108],
         },
         {
             id: "zvec-grep",
@@ -46,11 +43,10 @@ function getV100Series(isKo: boolean): BenchmarkSeries[] {
             width: 2,
             primary: false,
             acc: [82.4, 84.5, 80.6],
-            accDetail: ["82.4% (89/108)", "84.5%* (71/84)", "80.6% (87/108)"],
+            fulfilled: ["89/108", "71/84", "87/108"],
             tok: [784, 608, 869],
-            tokDetail: isKo
-                ? ["784k (비캐시 77k)", "608k* (비캐시 79k)", "869k (비캐시 96k)"]
-                : ["784k (uncached 77k)", "608k* (uncached 79k)", "869k (uncached 96k)"],
+            uncached: [77, 79, 96],
+            incompleteEnv: 1,
         },
         {
             id: "rg",
@@ -60,25 +56,21 @@ function getV100Series(isKo: boolean): BenchmarkSeries[] {
             width: 2,
             primary: false,
             acc: [79.6, 80.6, 82.4],
-            accDetail: ["79.6% (86/108)", "80.6% (87/108)", "82.4% (89/108)"],
+            fulfilled: ["86/108", "87/108", "89/108"],
             tok: [555, 505, 866],
-            tokDetail: isKo
-                ? ["555k (비캐시 68k)", "505k (비캐시 76k)", "866k (비캐시 104k)"]
-                : ["555k (uncached 68k)", "505k (uncached 76k)", "866k (uncached 104k)"],
+            uncached: [68, 76, 104],
         },
         {
             id: "codebase-memory",
-            label: "codebase-memory",
+            label: "codebase-memory-mcp",
             color: "#8b5cf6",
             dash: "",
             width: 2,
             primary: false,
             acc: [80.6, 77.8, 78.7],
-            accDetail: ["80.6% (87/108)", "77.8% (84/108)", "78.7% (85/108)"],
+            fulfilled: ["87/108", "84/108", "85/108"],
             tok: [1331, 1190, 1827],
-            tokDetail: isKo
-                ? ["1,331k (비캐시 89k)", "1,190k (비캐시 113k)", "1,827k (비캐시 144k)"]
-                : ["1,331k (uncached 89k)", "1,190k (uncached 113k)", "1,827k (uncached 144k)"],
+            uncached: [89, 113, 144],
         },
         {
             id: "codegraph",
@@ -88,13 +80,18 @@ function getV100Series(isKo: boolean): BenchmarkSeries[] {
             width: 2,
             primary: false,
             acc: [72.2, 78.7, 79.6],
-            accDetail: ["72.2% (78/108)", "78.7% (85/108)", "79.6% (86/108)"],
+            fulfilled: ["78/108", "85/108", "86/108"],
             tok: [1727, 1724, 3309],
-            tokDetail: isKo
-                ? ["1,727k (비캐시 132k)", "1,724k (비캐시 142k)", "3,309k (비캐시 194k)"]
-                : ["1,727k (uncached 132k)", "1,724k (uncached 142k)", "3,309k (uncached 194k)"],
+            uncached: [132, 142, 194],
         },
-    ];
+    ].map(({ fulfilled, uncached, incompleteEnv, ...s }) => ({
+        ...s,
+        accDetail: s.acc.map((value, i) => `${value.toFixed(1)}%${i === incompleteEnv ? "*" : ""} (${fulfilled[i]})`),
+        tokDetail: s.tok.map(
+            (value, i) =>
+                `${value.toLocaleString("en-US")}k${i === incompleteEnv ? "*" : ""} (${uncachedLabel} ${uncached[i]}k)`,
+        ),
+    }));
 }
 
 const V120_GRAFANA_EN: BenchmarkSeries[] = [
@@ -817,7 +814,7 @@ export function getBenchmarkChartModel(
     payload: BenchmarkPayload;
 } {
     const isKo = locale === "ko";
-    const titleAcc = isKo ? "정답 충족률 (%)" : "Fulfilled rate (%)";
+    const titleAcc = isKo ? "필수 사실 충족률 (%)" : "Required facts fulfilled (%)";
     const titleTok = isKo ? "답변당 평균 총 토큰 (k)" : "Mean total tokens / answer (k)";
     const toggleGroupLabel = isKo ? "비교 도구 표시 전환" : "Toggle tool series";
 

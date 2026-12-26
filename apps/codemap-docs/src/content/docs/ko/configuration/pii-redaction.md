@@ -5,7 +5,7 @@ description: 기본 인증정보 마스킹 동작, 커스텀 규칙별 출력 �
 
 ## 기본 설정
 
-`[output].is_redact_enabled`의 기본값은 `true`이며, 별도 설정을 하지 않아도 MCP 출력에서 다음 민감값을 자동으로 가립니다. 원본 길이가 `10`바이트 이상이면 `[REDACTED]`로, `10`바이트 미만이면 같은 길이의 `*`로 치환해 응답 바이트 상한과 줄바꿈을 유지합니다.
+`[output].is_redact_enabled`의 기본값은 `true`입니다. MCP 응답에서 감지한 민감값을 줄마다 따로 가립니다. 한 줄에서 가릴 부분이 `10`바이트 이상이면 `[REDACTED]`로, 그보다 짧으면 바이트당 `*` 하나로 바꿉니다. 줄바꿈은 유지되고 응답 크기는 늘지 않습니다.
 
 - **API 키·토큰**: AWS(`AKIA*`, `ASIA*`), GitHub(`ghp_*`, `github_pat_*`), OpenAI(`sk-*`), Google(`AIza*`), Slack(`xox*`), Stripe, GitLab, npm, SendGrid, JWT(`eyJ*`)
 - **인증 헤더·URL·개인키**: `Authorization` / `Bearer` / `Basic` 헤더, URL 내 비밀번호(`scheme://user:********@host`), 웹훅 URL, PEM 개인키 블록
@@ -14,7 +14,7 @@ description: 기본 인증정보 마스킹 동작, 커스텀 규칙별 출력 �
 
 ## 마스킹 출력 예시
 
-실시간 설정 변경은 [설정 플레이그라운드](/ko/playground/)에서도 바로 시험할 수 있습니다.
+[설정 플레이그라운드](/ko/playground/)에서 마스킹 예시를 확인할 수 있습니다.
 
 ### 1. 기본 설정 출력 (`is_redact_enabled = true`, `pii_entities = []`)
 
@@ -31,14 +31,13 @@ from_address   = "alerts@grafana.example.com"
 kr_rrn         = "900101-1234567"
 ```
 
-기본 설정에서 `read` / `search` / `grep` 출력:
+기본 설정에서 `read` / `search` / `grep` 출력 일부:
 
 ```go
 admin_password = "*****"
 secret_key     = "[REDACTED]"
 github_token   = "[REDACTED]"
 auth_header    = "Authorization: Bearer [REDACTED]"
-db_url         = "postgres://grafana:********@10.24.8.15:5432/grafana"
 pem_key        = "[REDACTED]"
 from_address   = "alerts@grafana.example.com"
 kr_rrn         = "900101-1234567"
@@ -46,7 +45,7 @@ kr_rrn         = "900101-1234567"
 
 ### 2. 내장 PII 유형 활성화 (`pii_entities`)
 
-`.codemap/config.toml`에 `pii_entities = ["EMAIL_ADDRESS", "IP_ADDRESS", "CREDIT_CARD", "KR_RRN", "DE_PLZ"]`를 설정했을 때의 출력입니다. 짧은 숫자 패턴(`DE_PLZ` 등)은 주변 변수명이 해당 유형을 가리킬 때만 가립니다.
+[아래 설정](#커스텀-설정)을 적용하면 같은 숫자라도 `postalCode`에서는 가리고 `timeoutMs`에서는 그대로 둡니다. URL 비밀번호와 호스트에는 규칙이 겹쳐 두 부분을 한꺼번에 가립니다.
 
 ```go
 // 입력 원문:
@@ -57,7 +56,7 @@ kr_rrn         = "900101-1234567"
 // postalCode   = "10115"
 // timeoutMs    = 10115
 
-db_url       = "postgres://grafana:********@[REDACTED]:5432/grafana"
+db_url       = "postgres://grafana:[REDACTED]:5432/grafana"
 from_address = "[REDACTED]"
 kr_rrn       = "[REDACTED]"
 billing_card = "[REDACTED]"
@@ -67,44 +66,41 @@ timeoutMs    = 10115
 
 ### 3. 민감 필드·사용자 정규식·예외 규칙 적용
 
-`sensitive_fields`는 대소문자와 `_`, `-` 구분자를 정규화해 비교합니다. `rules`에서 `(?P<secret>...)` 캡처 그룹을 쓰면 접두어는 남기고 그룹 부분만 가리며, `exceptions`는 지정한 규칙과 값이 정확히 일치할 때만 마스킹에서 제외합니다.
+`sensitive_fields`는 대소문자와 `_`, `-` 같은 구분자를 무시합니다. 아래 규칙의 `(?P<secret>...)`은 `glsa_` 뒤의 문자열만 가립니다. 예외는 규칙 ID와 캡처한 값이 모두 일치할 때만 적용됩니다. 다른 규칙은 여전히 적용되므로 필드명이 `token`으로 끝나면 이 예외가 있어도 값이 가려집니다.
 
 ```go
 // 입력 원문:
 // webhook_signing_key = "whsec_live_98a7bc65d4ef3210"
-// service_token       = "glsa_8Kp2Lm9Qx4Vz7Rn1Yt6Bc3Df5Hj0Su2A"
-// dev_token           = "glsa_00000000000000000000000000000000"
+// service_ref         = "glsa_8Kp2Lm9Qx4Vz7Rn1Yt6Bc3Df5Hj0Su2A"
+// dev_ref             = "glsa_00000000000000000000000000000000"
 // local_sender        = "admin@grafana.localhost"
 // prod_sender         = "oncall@grafana.example.com"
 
 webhook_signing_key = "[REDACTED]"
-service_token       = "glsa_[REDACTED]"
-dev_token           = "glsa_00000000000000000000000000000000"
+service_ref         = "glsa_[REDACTED]"
+dev_ref             = "glsa_00000000000000000000000000000000"
 local_sender        = "admin@grafana.localhost"
 prod_sender         = "[REDACTED]"
 ```
 
 ## 커스텀 설정
 
-저장소의 `.codemap/config.toml`이나 전역 `~/.codemap/config.toml`에서 마스킹 대상과 예외를 위 예시처럼 지정합니다.
+한 저장소에만 적용하려면 `.codemap/config.toml`에, 모든 저장소에 적용하려면 `$CODEMAP_HOME/config.toml`(기본 `~/.codemap/config.toml`)에 다음 설정을 넣으세요. 저장소에 지정한 각 배열은 해당 전역 배열을 대체합니다. `[]`를 지정하면 목록을 비웁니다.
 
 ```toml
 [output]
 is_redact_enabled = true # false로 바꾸면 인증정보·PII 마스킹 전체 비활성화
 
 [output.redact]
-# 1. 내장 PII 유형 선택 활성화 (저장소 목록은 전역 목록을 덮어쓰며, []는 상속 해제)
-pii_entities = ["EMAIL_ADDRESS", "IP_ADDRESS", "CREDIT_CARD", "KR_RRN"]
-
-# 2. 비밀값으로 취급할 필드 이름 추가
+pii_entities = ["EMAIL_ADDRESS", "IP_ADDRESS", "CREDIT_CARD", "KR_RRN", "DE_PLZ"]
 sensitive_fields = ["internalCredential", "webhookSigningKey"]
 
-# 3. 사용자 정규식 규칙 추가 (id는 custom.으로 시작, (?P<secret>...) 그룹 지정 시 해당 부분만 마스킹)
+# 규칙 ID는 custom.으로 시작하고 서로 달라야 합니다.
 rules = [
-  { id = "custom.service-token", pattern = 'glsa_(?P<secret>[A-Za-z0-9_]{32,})' }
+  { id = "custom.service-token", pattern = 'glsa_(?P<secret>[A-Za-z0-9_]{16,})' }
 ]
 
-# 4. 테스트·예시용 안전 값 예외 지정 (PII 규칙 ID는 pii.<소문자-하이픈-이름>)
+# PII 규칙 ID 형식: pii.<소문자-하이픈-이름>
 exceptions = [
   { rule_id = "pii.email-address", value = "admin@grafana.localhost" },
   { rule_id = "custom.service-token", value = "00000000000000000000000000000000" }
@@ -137,5 +133,5 @@ exceptions = [
 
 ## 참고 사항
 
-- 숫자 식별자나 짧은 날짜처럼 모호한 패턴은 주변에 해당 유형을 가리키는 변수명·필드명이 있을 때만 가립니다(예: `postalCode = '10115'`은 마스킹, `timeoutMs = 10115`은 유지).
+- 숫자 식별자나 짧은 날짜처럼 모호한 패턴은 주변에 해당 유형을 가리키는 변수명·필드명이 있을 때만 가립니다.
 - `CRYPTO`는 비트코인 주소만 다루며, 전화번호와 자유 서술 문장 속 인명·지명·기관명 인식은 지원하지 않습니다.

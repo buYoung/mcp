@@ -5,7 +5,7 @@ description: Default credential masking, custom redaction examples, and 90 built
 
 ## Default settings
 
-`[output].is_redact_enabled` defaults to `true`. Out of the box, `codemap-search` masks the following secrets in MCP responses—replacing values of `10` or more bytes with `[REDACTED]` and shorter values with `*` of the exact original length so byte caps and line breaks never shift:
+`[output].is_redact_enabled` defaults to `true`. In MCP responses, `codemap-search` masks each line of a detected secret separately. It replaces segments of `10` or more bytes with `[REDACTED]` and shorter segments with one `*` per byte. This preserves line breaks without increasing the response size.
 
 - **API keys and tokens**: AWS (`AKIA*`, `ASIA*`), GitHub (`ghp_*`, `github_pat_*`), OpenAI (`sk-*`), Google (`AIza*`), Slack (`xox*`), Stripe, GitLab, npm, SendGrid, and JWTs (`eyJ*`)
 - **Auth headers, URLs, and private keys**: `Authorization` / `Bearer` / `Basic` headers, URL passwords (`scheme://user:********@host`), webhook URLs, and PEM private keys
@@ -14,7 +14,7 @@ description: Default credential masking, custom redaction examples, and 90 built
 
 ## Masking examples
 
-You can also toggle these options live in the [Configuration Playground](/playground/).
+Preview masking examples in the [Configuration Playground](/playground/).
 
 ### 1. Default output (`is_redact_enabled = true`, `pii_entities = []`)
 
@@ -31,14 +31,13 @@ from_address   = "alerts@grafana.example.com"
 kr_rrn         = "900101-1234567"
 ```
 
-Default `read` / `search` / `grep` output:
+Default `read` / `search` / `grep` output (excerpt):
 
 ```go
 admin_password = "*****"
 secret_key     = "[REDACTED]"
 github_token   = "[REDACTED]"
 auth_header    = "Authorization: Bearer [REDACTED]"
-db_url         = "postgres://grafana:********@10.24.8.15:5432/grafana"
 pem_key        = "[REDACTED]"
 from_address   = "alerts@grafana.example.com"
 kr_rrn         = "900101-1234567"
@@ -46,7 +45,7 @@ kr_rrn         = "900101-1234567"
 
 ### 2. Enabling built-in PII types (`pii_entities`)
 
-Output with `pii_entities = ["EMAIL_ADDRESS", "IP_ADDRESS", "CREDIT_CARD", "KR_RRN", "DE_PLZ"]` in `.codemap/config.toml`. Short numeric patterns (`DE_PLZ`, etc.) are masked only when paired with a matching field name:
+With the [configuration below](#customizing-redaction), the same number is masked in `postalCode` but left visible in `timeoutMs`. The URL password and host match overlapping rules, so the server masks them together.
 
 ```go
 // Original lines:
@@ -57,7 +56,7 @@ Output with `pii_entities = ["EMAIL_ADDRESS", "IP_ADDRESS", "CREDIT_CARD", "KR_R
 // postalCode   = "10115"
 // timeoutMs    = 10115
 
-db_url       = "postgres://grafana:********@[REDACTED]:5432/grafana"
+db_url       = "postgres://grafana:[REDACTED]:5432/grafana"
 from_address = "[REDACTED]"
 kr_rrn       = "[REDACTED]"
 billing_card = "[REDACTED]"
@@ -67,44 +66,41 @@ timeoutMs    = 10115
 
 ### 3. Sensitive fields, custom regex rules, and exceptions
 
-`sensitive_fields` normalizes case and `_`/`-` separators. In `rules`, a `(?P<secret>...)` group keeps the prefix visible while masking only the captured secret, and `exceptions` exempts exact `{ rule_id, value }` matches:
+`sensitive_fields` ignores case and separators such as `_` and `-`. The `(?P<secret>...)` group masks only the text after `glsa_`. An exception must match the rule ID and the captured value exactly. Other rules still apply, so a field ending in `token` would be masked even with this exception.
 
 ```go
 // Original lines:
 // webhook_signing_key = "whsec_live_98a7bc65d4ef3210"
-// service_token       = "glsa_8Kp2Lm9Qx4Vz7Rn1Yt6Bc3Df5Hj0Su2A"
-// dev_token           = "glsa_00000000000000000000000000000000"
+// service_ref         = "glsa_8Kp2Lm9Qx4Vz7Rn1Yt6Bc3Df5Hj0Su2A"
+// dev_ref             = "glsa_00000000000000000000000000000000"
 // local_sender        = "admin@grafana.localhost"
 // prod_sender         = "oncall@grafana.example.com"
 
 webhook_signing_key = "[REDACTED]"
-service_token       = "glsa_[REDACTED]"
-dev_token           = "glsa_00000000000000000000000000000000"
+service_ref         = "glsa_[REDACTED]"
+dev_ref             = "glsa_00000000000000000000000000000000"
 local_sender        = "admin@grafana.localhost"
 prod_sender         = "[REDACTED]"
 ```
 
 ## Customizing redaction
 
-Configure `[output]` and `[output.redact]` in `.codemap/config.toml` (repository) or `~/.codemap/config.toml` (global) as shown above:
+Put these settings in `.codemap/config.toml` for one repository or `$CODEMAP_HOME/config.toml` (default `~/.codemap/config.toml`) for all repositories. Each repository array replaces the corresponding global array; `[]` clears it.
 
 ```toml
 [output]
 is_redact_enabled = true # set false to disable all credential and PII redaction
 
 [output.redact]
-# 1. Opt in to built-in PII entity types (a repo list replaces the global list; [] clears inheritance)
-pii_entities = ["EMAIL_ADDRESS", "IP_ADDRESS", "CREDIT_CARD", "KR_RRN"]
-
-# 2. Treat additional field names as secrets
+pii_entities = ["EMAIL_ADDRESS", "IP_ADDRESS", "CREDIT_CARD", "KR_RRN", "DE_PLZ"]
 sensitive_fields = ["internalCredential", "webhookSigningKey"]
 
-# 3. Add custom regex rules (id must start with custom.; optional (?P<secret>...) masks only that group)
+# Rule IDs must be unique and start with custom.
 rules = [
-  { id = "custom.service-token", pattern = 'glsa_(?P<secret>[A-Za-z0-9_]{32,})' }
+  { id = "custom.service-token", pattern = 'glsa_(?P<secret>[A-Za-z0-9_]{16,})' }
 ]
 
-# 4. Exempt known test or placeholder values (PII rule IDs use pii.<lowercase-hyphenated-name>)
+# PII rule IDs use pii.<lowercase-hyphenated-name>.
 exceptions = [
   { rule_id = "pii.email-address", value = "admin@grafana.localhost" },
   { rule_id = "custom.service-token", value = "00000000000000000000000000000000" }
@@ -137,5 +133,5 @@ exceptions = [
 
 ## Notes
 
-- Ambiguous patterns such as numeric IDs and short dates are redacted only when paired with a nearby matching variable or field name (for example, `postalCode = '10115'` is redacted while `timeoutMs = 10115` is kept).
+- Ambiguous patterns such as numeric IDs and short dates require a nearby matching variable or field name.
 - `CRYPTO` matches Bitcoin addresses only. Phone numbers and free-text names, locations, or organizations are not supported.

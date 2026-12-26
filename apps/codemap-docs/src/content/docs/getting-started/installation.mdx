@@ -1,5 +1,5 @@
 ---
-title: Installation
+title: Installation and troubleshooting
 description: Install codemap-search via install.sh, install.ps1, or Cargo.
 ---
 
@@ -7,49 +7,49 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 ## Install
 
+Choose one method. The macOS, Linux, and Windows installers verify the archive's SHA-256 checksum before extracting it.
+
 <Tabs>
-    <TabItem label="install.sh (macOS / Linux)">
+    <TabItem label="macOS / Linux">
         ```sh
         curl -fsSL https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.sh | sh
         ```
 
-        Custom install directory or version:
+        To install elsewhere, choose a writable directory. To pin a version, replace `latest` with a [release tag](#release-archives).
 
         ```sh
-        curl -fsSL https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.sh | INSTALL_DIR=/usr/local/bin sh
-        curl -fsSL https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.sh | sh -s -- --version 1.0.0
+        curl -fsSL https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.sh | sh -s -- --install-dir /usr/local/bin --version latest
         ```
 
         | Option / Env var | Description |
         |---|---|
         | `--install-dir` / `INSTALL_DIR` | Install path (default `~/.local/bin`) |
-        | `--version` / `CODEMAP_VERSION` | Version or tag to install (e.g. `1.0.0`; default latest) |
+        | `--version` / `CODEMAP_VERSION` | Version or tag (default `latest`) |
         | `--no-modify-path` / `CODEMAP_NO_MODIFY_PATH=1` | Skip adding the install path to your shell profile |
         | `CODEMAP_LINUX_LIBC` | Use `gnu` on Linux `x86_64` (default `musl`) |
         | `--print-target` | Print detected target and URLs without downloading |
     </TabItem>
-    <TabItem label="install.ps1 (Windows)">
+    <TabItem label="Windows">
         Run in PowerShell or Command Prompt (`cmd.exe`):
 
         ```powershell
         powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.ps1 | iex"
         ```
 
-        Custom install directory or version:
+        To change the directory or version, run this in **PowerShell** instead. Choose a writable directory and replace `latest` with a [release tag](#release-archives) to pin a version.
 
         ```powershell
-        powershell -ExecutionPolicy ByPass -c "$env:INSTALL_DIR='C:\Tools\bin'; irm https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.ps1 | iex"
-        powershell -ExecutionPolicy ByPass -c "$env:CODEMAP_VERSION='1.0.0'; irm https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.ps1 | iex"
+        & ([scriptblock]::Create((irm https://raw.githubusercontent.com/buYoung/mcp/main/apps/codemap-search/install.ps1))) -InstallDir 'C:\Tools\bin' -Version latest
         ```
 
         | Option / Env var | Description |
         |---|---|
         | `-InstallDir` / `--install-dir` / `INSTALL_DIR` | Install path (default `$HOME\.local\bin`) |
-        | `-Version` / `--version` / `CODEMAP_VERSION` | Version or tag to install (e.g. `1.0.0`; default latest) |
+        | `-Version` / `--version` / `CODEMAP_VERSION` | Version or tag (default `latest`) |
         | `-NoModifyPath` / `--no-modify-path` / `CODEMAP_NO_MODIFY_PATH=1` | Skip adding the install path to User `Path` |
         | `-PrintTarget` / `--print-target` | Print detected target and URLs without downloading |
     </TabItem>
-    <TabItem label="Cargo (crates.io & source)">
+    <TabItem label="Cargo">
         Install from [crates.io](https://crates.io/crates/codemap-search):
 
         ```sh
@@ -66,31 +66,49 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 ## Verify
 
-Open a new terminal and check the installed version:
+Open a new terminal. The command should print `codemap-search` followed by the installed version:
 
 ```sh
 codemap-search --version
 ```
 
-If the command is not found, see [Troubleshooting](#troubleshooting). Otherwise, continue to [MCP Client Setup](/getting-started/client-setup/).
+If the command isn't found, see [Troubleshooting](#troubleshooting). Otherwise, [connect your MCP client](/getting-started/client-setup/) or [run a CLI search](/usage/cli-and-analysis/).
 
 ## Troubleshooting
 
-If your terminal reports `codemap-search: command not found`, add the install directory (`~/.local/bin`, or `~/.cargo/bin` when installed via Cargo) to your shell profile or Windows User `Path`:
+If the command is still missing in a new terminal, add the install directory to `PATH` once. The examples use the installer default. For Cargo, replace `.local` with `.cargo`. For a custom installation, use the directory you chose.
 
-```sh
-# zsh (macOS / Linux)
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+<Tabs>
+    <TabItem label="zsh">
+        ```sh
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+        ```
+    </TabItem>
+    <TabItem label="bash">
+        Linux:
 
-# bash (Linux / macOS)
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
-```
+        ```sh
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+        ```
 
-```powershell
-# Windows PowerShell (open a new terminal afterward)
-$p = [Environment]::GetEnvironmentVariable("Path", "User")
-[Environment]::SetEnvironmentVariable("Path", "$HOME\.local\bin;$p", "User")
-```
+        macOS:
+
+        ```sh
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bash_profile
+        ```
+    </TabItem>
+    <TabItem label="PowerShell">
+        ```powershell
+        $dir = "$HOME\.local\bin"
+        $p = [Environment]::GetEnvironmentVariable("Path", "User")
+        if (($p -split ';') -notcontains $dir) {
+            [Environment]::SetEnvironmentVariable("Path", "$dir;$p", "User")
+        }
+        ```
+    </TabItem>
+</Tabs>
+
+Open a new terminal and [check the version again](#verify).
 
 ## Release archives
 

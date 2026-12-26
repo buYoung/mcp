@@ -1,6 +1,8 @@
-import type { DiffLine, PgUiLabels, TomlToken, ToolRender } from "./types";
+import { computeLineDiff } from "./diff";
+import { tokenizeTomlLine } from "./toml-builder";
+import type { PgUiLabels, ToolRender } from "./types";
 
-export function renderTomlLines(target: HTMLElement, lines: string[], tokenize: (line: string) => TomlToken): void {
+export function renderTomlLines(target: HTMLElement, lines: string[]): void {
     target.dataset.copyValue = lines.join("\n");
     target.replaceChildren();
     lines.forEach((ln, idx) => {
@@ -16,7 +18,7 @@ export function renderTomlLines(target: HTMLElement, lines: string[], tokenize: 
         const body = document.createElement("span");
         body.className = "wb-toml-code";
 
-        const tok = tokenize(ln);
+        const tok = tokenizeTomlLine(ln);
         if (tok.kind === "comment") {
             const c = document.createElement("span");
             c.className = "tk-cmt";
@@ -55,14 +57,13 @@ export function renderTomlLines(target: HTMLElement, lines: string[], tokenize: 
     });
 }
 
-export interface InspectorRenderContext {
+interface InspectorRenderContext {
     tools: ToolRender[];
     baselineOutputs: Map<string, ToolRender>;
     changedSet: Set<string>;
     byteDeltas: Map<string, number>;
     viewMode: "output" | "diff";
-    ui: Partial<PgUiLabels>;
-    computeDiff: (base: string[], curr: string[]) => DiffLine[];
+    ui: PgUiLabels;
 }
 
 export function renderInspectorStream(panel: HTMLElement, ctx: InspectorRenderContext): void {
@@ -71,7 +72,8 @@ export function renderInspectorStream(panel: HTMLElement, ctx: InspectorRenderCo
     if (ctx.tools.length === 0) {
         const empty = document.createElement("p");
         empty.className = "wb-empty-msg";
-        empty.textContent = ctx.ui.noChangedTools ?? "";
+        empty.setAttribute("role", "status");
+        empty.textContent = ctx.ui.noChangedTools;
         panel.append(empty);
         return;
     }
@@ -135,7 +137,7 @@ export function renderInspectorStream(panel: HTMLElement, ctx: InspectorRenderCo
 
         const stateEl = document.createElement("span");
         stateEl.className = isChanged ? "cm-badge cm-badge--accent" : "cm-badge";
-        stateEl.textContent = isChanged ? (ctx.ui.modifiedBadge ?? "Modified") : (ctx.ui.unchangedBadge ?? "Default");
+        stateEl.textContent = isChanged ? ctx.ui.modifiedBadge : ctx.ui.unchangedBadge;
         rightHdr.append(stateEl);
 
         hdr.append(leftHdr, rightHdr);
@@ -143,10 +145,12 @@ export function renderInspectorStream(panel: HTMLElement, ctx: InspectorRenderCo
         const pre = document.createElement("pre");
         pre.className = "wb-code";
         pre.tabIndex = 0;
+        pre.setAttribute("role", "region");
+        pre.setAttribute("aria-label", item.id);
 
         const code = document.createElement("code");
         if (ctx.viewMode === "diff" && base && isChanged) {
-            const diffRows = ctx.computeDiff(base.lines, item.lines);
+            const diffRows = computeLineDiff(base.lines, item.lines);
             for (const dr of diffRows) {
                 const rowEl = document.createElement("span");
                 rowEl.className =
@@ -159,7 +163,10 @@ export function renderInspectorStream(panel: HTMLElement, ctx: InspectorRenderCo
 
                 const sigEl = document.createElement("span");
                 sigEl.className = "wb-sig";
-                sigEl.setAttribute("aria-hidden", "true");
+                if (dr.kind !== "same") {
+                    sigEl.setAttribute("role", "img");
+                    sigEl.setAttribute("aria-label", dr.kind === "del" ? ctx.ui.lineRemoved : ctx.ui.lineAdded);
+                }
                 sigEl.textContent = dr.kind === "del" ? "-" : dr.kind === "add" ? "+" : " ";
 
                 const txtEl = document.createElement("span");

@@ -15,10 +15,10 @@ const { ui, presets } = Astro.props;
     <div class="wb-top-left">
         <Button href={ui.docsHref} variant="ghost" size="sm">{ui.docsLink}</Button>
         <span class="wb-vsep" aria-hidden="true"></span>
-        <div class="wb-presets" role="toolbar" aria-label="Presets">
+        <div class="wb-presets" role="group" aria-label={ui.presetsLabel}>
             {
                 presets.map((p) => (
-                    <Button variant="ghost" size="sm" active={p.active} data-preset={p.id}>
+                    <Button variant="ghost" size="sm" aria-pressed={!!p.active} data-preset={p.id}>
                         {p.label}
                     </Button>
                 ))
@@ -27,7 +27,7 @@ const { ui, presets } = Astro.props;
     </div>
 
     <div class="wb-top-right">
-        <Badge data-telemetry>{ui.defaultBadge}</Badge>
+        <Badge data-telemetry role="status">{ui.defaultBadge}</Badge>
         <Button variant="secondary" size="md" data-reset>{ui.resetBtn}</Button>
         <CopyButton targetId="pg-toml-code" label={ui.copyToml} variant="primary" size="md" />
     </div>

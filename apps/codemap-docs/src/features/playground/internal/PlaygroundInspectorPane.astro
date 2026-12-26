@@ -10,7 +10,7 @@ interface Props {
 const { ui } = Astro.props;
 
 const toolTabs: TabItemSpec[] = [
-    { id: "all", label: ui.tabAll, selected: true, labelAttr: "data-all-tab-label" },
+    { id: "all", label: ui.tabAll, selected: true },
     { id: "search", label: "search", hasIndicator: true },
     { id: "read", label: "read", hasIndicator: true },
     { id: "grep", label: "grep", hasIndicator: true },
@@ -22,12 +22,12 @@ const toolTabs: TabItemSpec[] = [
 ---
 
 <div class="wb-insp-bar">
-    <TabBar ariaLabel={ui.outLabel} dataAttr="data-tool-tab" mono items={toolTabs} />
+    <TabBar ariaLabel={ui.outLabel} controls="pg-outputs" dataAttr="data-tool-tab" mono items={toolTabs} />
 
     <div class="wb-insp-opts">
         <SegmentedControl
             mode="button"
-            ariaLabel="Inspector view"
+            ariaLabel={ui.viewLabel}
             dataAttr="data-view-mode"
             options={[
                 { value: "diff", label: ui.modeDiff, selected: true },
@@ -40,5 +40,5 @@ const toolTabs: TabItemSpec[] = [
     </div>
 </div>
 
-<div class="wb-stream cm-scroll-pane" role="tabpanel" aria-label={ui.outLabel} data-outputs-panel>
+<div id="pg-outputs" class="wb-stream cm-scroll-pane" role="tabpanel" tabindex="0" data-outputs-panel>
 </div>

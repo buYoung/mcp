@@ -16,8 +16,7 @@ export function buildTomlConfig(
 
     if (s.globalInst !== defaultState.globalInst) mod.add("globalInst");
     if (full || s.globalInst !== defaultState.globalInst) {
-        const note = locale === "ko" ? " # 전역 ~/.codemap/config.toml 전용" : " # global ~/.codemap/config.toml only";
-        push("[global_instructions]", [`enabled = ${s.globalInst}${note}`]);
+        push("# ~/.codemap/config.toml", ["# [global_instructions]", `# enabled = ${s.globalInst}`]);
     }
 
     if (s.redactEnabled !== defaultState.redactEnabled) mod.add("redactEnabled");
@@ -70,11 +69,11 @@ export function buildTomlConfig(
     if (s.jevEnabled !== defaultState.jevEnabled) mod.add("jevEnabled");
     if (curScopeStr !== defaultScopeStr) mod.add("jevScope");
     if (s.jevModel !== defaultState.jevModel) mod.add("jevModel");
-    if (full || s.jevEnabled || curScopeStr !== defaultScopeStr || s.jevModel !== defaultState.jevModel) {
-        jevLines.push(`enabled = ${s.jevEnabled}`);
+    if (full || mod.has("jevEnabled")) jevLines.push(`enabled = ${s.jevEnabled}`);
+    if (full || mod.has("jevScope")) {
         jevLines.push(`scope = [${s.jevScope.map((x) => `"${x}"`).join(", ")}]`);
-        jevLines.push(`model = "${s.jevModel}"`);
     }
+    if (full || mod.has("jevModel")) jevLines.push(`model = "${s.jevModel}"`);
     push("[output.jev]", jevLines);
 
     if (s.indexMode !== defaultState.indexMode) mod.add("indexMode");
@@ -100,7 +99,7 @@ export function buildTomlConfig(
     if (full || s.fsPerm !== defaultState.fsPerm) {
         const permBlock = [`find = "${s.fsPerm}"`, `grep = "${s.fsPerm}"`, `read = "${s.fsPerm}"`];
         if (s.fsPerm === "allowed_roots") {
-            permBlock.push('allowed_roots = ["../grafana-plugins"]');
+            permBlock.push('# allowed_roots = ["../grafana-plugins"]');
         }
         push("[filesystem_permissions]", permBlock);
     }
@@ -113,10 +112,7 @@ export function buildTomlConfig(
     if (s.includeSeen !== defaultState.includeSeen) mod.add("includeSeen");
 
     if (sections.length === 0) {
-        const comment =
-            locale === "ko"
-                ? "# 모든 설정이 기본값입니다. 바꿀 키만 .codemap/config.toml에 적으세요."
-                : "# Using built-in defaults. Add only keys you want to override.";
+        const comment = locale === "ko" ? "# 변경된 저장소 설정이 없습니다." : "# No repository settings changed.";
         return { lines: [comment], modifiedKeys: mod };
     }
 

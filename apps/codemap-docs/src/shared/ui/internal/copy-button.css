@@ -29,6 +29,15 @@
     transition: opacity var(--cm-transition-fast);
 }
 
+@media (max-width: 68rem) {
+    .cm-copy-tip {
+        inset-block-start: calc(100% + 0.4rem);
+        inset-inline-end: 0;
+        translate: none;
+        white-space: normal;
+    }
+}
+
 .cm-copy-btn[data-copied] .cm-copy-icon::before {
     content: "✓";
 }

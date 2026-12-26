@@ -27,7 +27,7 @@
 
 .bench-charts {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
     gap: 1.25rem;
 }
 
@@ -69,6 +69,7 @@
 
 .bench-svg-stage {
     position: relative;
+    container-type: inline-size;
 }
 
 .bench-chart-svg {
@@ -178,7 +179,8 @@
     position: absolute;
     inset-block-start: 0.25rem;
     z-index: 5;
-    min-inline-size: 12rem;
+    min-inline-size: min(12rem, 100%);
+    max-inline-size: 100%;
     padding: 0.5rem 0.65rem;
     border: 1px solid var(--cm-border-strong);
     border-radius: var(--cm-radius-sm);
@@ -197,6 +199,7 @@
 }
 
 .bench-tooltip.align-center {
+    inline-size: max-content;
     inset-inline-start: 50%;
     translate: -50% 0;
 }
@@ -216,6 +219,7 @@
 .bench-tip-row {
     display: grid;
     grid-template-columns: auto 1fr auto;
+    overflow-wrap: anywhere;
     align-items: center;
     gap: 0.4rem;
     padding-block: 0.12rem;
@@ -240,11 +244,18 @@
     background: var(--cm-bg-canvas);
 }
 
-.bench-tip-name {
-    white-space: nowrap;
-}
-
 .bench-tip-val {
     text-align: end;
-    white-space: nowrap;
+}
+
+@container (max-width: 22rem) {
+    .bench-svg-stage .bench-tooltip {
+        inline-size: auto;
+        inset-inline: 0;
+        translate: none;
+    }
+
+    .bench-tip-row {
+        grid-template-columns: auto 1fr 1.25fr;
+    }
 }

@@ -117,13 +117,12 @@ div.wb-row-info {
 }
 
 .wb-row-reset {
-    display: none;
     padding-inline: 0.4rem;
     font-size: var(--cm-fs-xs);
 }
 
-.wb-row.is-modified .wb-row-reset {
-    display: inline-flex;
+.wb-row:not(.is-modified) .wb-row-reset {
+    display: none;
 }
 
 .wb-row-tools {
@@ -134,6 +133,7 @@ div.wb-row-info {
 }
 
 .wb-tool-jump {
+    min-block-size: var(--cm-h-xs);
     padding: 0.08rem 0.4rem;
     border: 1px solid var(--cm-border-subtle);
     border-radius: var(--cm-radius-pill);

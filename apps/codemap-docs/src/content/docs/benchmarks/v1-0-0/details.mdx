@@ -12,14 +12,15 @@ For test setup, tool versions, and summary charts, see [Benchmarks Summary](/ben
 ## Column guide
 
 - **Fulfilled (`Core` + `Extended`)**:
-  - Counts facts out of `12` per answer (`7` `Core` architecture hops + `5` `Extended` branch/config facts) proven by both explanation and cited source lines.
-  - `Factually correct` also includes `Correct, weak citation`.
-  - `All-core (7/7)` counts answers fulfilling all `7` `Core` facts.
+  - Each answer has 12 required facts: seven about the main path and five about branches and configuration. `Fulfilled` counts facts the answer both explains and supports with source citations.
+  - `Factually correct` includes both fulfilled facts and `Correct, weak citation`.
+  - `All-core (7/7)` counts answers that fulfill all seven `Core` facts.
 - **Tokens (`k` = `1,000` tokens)**:
   - `Total tokens` includes cached input re-sent across turns.
   - `Uncached total` counts only cache-miss input plus output.
 - **Pairwise tests & citations**:
-  - Pairwise `p`-values use a question-stratified permutation test (`p < 0.05`; `One-sided p` tests `A > B`).
+  - For `A − B`, the difference is the mean number of fulfilled facts per answer for A minus that for B. Token ratios divide A’s mean by B’s.
+  - The permutation test shuffles tool labels within each question. The summary uses two-sided `p < 0.05`. The one-sided test checks whether A scored higher than B.
   - `Cited test/gen` counts answers citing a test or generated file at least once.
 
 ## Results by Environment
@@ -122,7 +123,7 @@ For test setup, tool versions, and summary charts, see [Benchmarks Summary](/ben
 
 ## Results by Question and Repetition
 
-Each tool and environment ran `3` times per question (`36` facts total).
+Each question had three scheduled runs per tool and environment (36 facts). In `pi codemode`, `zvec-grep 0.2.2` completed only the third run of `scope-annotation-filter`. Only that answer (12 facts) counts for this question, leaving seven graded answers (84 facts) across the three questions.
 
 ### `alertmanager-config-autosync`
 
@@ -258,7 +259,7 @@ Each cell shows fulfilled runs for `pi direct · pi codemode · Codex code mode`
 
 - **Call outcomes**:
   - `Rejected` counts calls blocked before execution by the read-only path sandbox; `Errors` counts failed calls after dispatch.
-  - `Built-in / fallback calls` counts calls per answer outside the MCP server (`0.0` = MCP tools only).
+  - `Built-in / fallback calls` counts the client’s own tool calls per answer: `read`, `grep`, `find`, and `ls` in pi or shell calls in Codex. Graphify’s helper `read` is an MCP tool, not a built-in call.
 - **Citations & output caps**:
   - `Range citations` counts multi-line source citations; `Single-line` counts single-line citations.
   - `Built-in/CLI cap hits`, `Script truncations`, and `Adapter truncations` count outputs clipped at each client layer.
