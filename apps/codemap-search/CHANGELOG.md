@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-26
+
+### Improved
+
+- Reduced the time it takes to look up callers.
+- Filtered out callees with many callers to keep callee lists focused.
+- Shortened range headers and removed duplicate trailers from repeated `read` requests.
+
+### Fixed
+
+- Fixed how Rust code navigation handles conditional compilation.
+- Fixed links between Rust traits and their implementations in other files.
+- Excluded inline test blocks from `search` results when tests are excluded.
+- Fixed gaps in source lines returned across repeated `read` requests.
+
+### Changed
+
+- Replaced padded line numbers in `read` output with compact ASCII delimiters.
+
 ## [1.1.0] - 2026-11-28
 
 ### Improved
