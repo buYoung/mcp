@@ -369,58 +369,73 @@ fn read_file_impl(args: &Value, should_capture_bodies: bool) -> Result<LiveOutpu
     );
     let mut requested_end_line = None;
     if renders_source {
-        if let Some(session_cap) = crate::config::session_delivery_byte_cap() {
-            let effective_cap = output_cap.min(session_cap);
-            let post_render_reserve = 128usize;
-            // LiveView::Source clips dynamically in live_symbols::render using the actual
-            // measured trailer size, so files with no/small trailers keep the full 9.7+ KiB.
-            let trailer_reserve = match options.view {
-                super::live_options::LiveView::Full => 1_800,
-                super::live_options::LiveView::Source => 0,
-                super::live_options::LiveView::SourceGrouped => 200,
-                _ => 0,
-            };
-            let existing_notices_bytes: usize = notices.iter().map(|n| n.len() + 1).sum();
-            let max_source_bytes = effective_cap
-                .saturating_sub(post_render_reserve + trailer_reserve + existing_notices_bytes);
-            if rendered.len() > max_source_bytes && window.len() > 1 {
-                let clip_notice_reserve = 140usize;
-                let clip_target = max_source_bytes.saturating_sub(clip_notice_reserve);
-                let first_line_max = effective_cap.saturating_sub(
-                    post_render_reserve + existing_notices_bytes + clip_notice_reserve,
-                );
-                let mut kept = 0usize;
-                let mut used = 0usize;
-                for (i, line) in window.iter().enumerate() {
-                    let line_no = start_line + i;
-                    let digits = line_no.checked_ilog10().map_or(1, |d| d as usize + 1);
-                    let row_len = digits + 1 + line.len() + usize::from(i > 0);
-                    let limit_bytes = if kept == 0 {
-                        first_line_max
-                    } else {
-                        clip_target
-                    };
-                    if used.saturating_add(row_len) > limit_bytes {
-                        break;
+        let session_cap = crate::config::session_delivery_byte_cap();
+        if let Some(client_cap) = crate::config::effective_client_delivery_byte_cap() {
+            // Auto-clip when a client delivery limit is the active ceiling; preserve the
+            // explicit `-32602` error contract when a lower `read_output_byte_cap` is set.
+            if session_cap.is_some() || output_cap >= client_cap {
+                let effective_cap = output_cap.min(client_cap);
+                let post_render_reserve = 128usize;
+                // Under a tight session cap, `LiveView::Source` clips dynamically in
+                // `live_symbols::render` using the actual measured trailer size. Under a
+                // larger client cap, reserve the standard trailer ceiling up front.
+                let trailer_reserve = match options.view {
+                    super::live_options::LiveView::Full => {
+                        if session_cap.is_some() { 1_800 } else { 8_192 }
                     }
-                    used = used.saturating_add(row_len);
-                    kept += 1;
-                }
-                if kept > 0 && kept < window.len() {
-                    let requested_end = start_line.saturating_add(window.len() - 1);
-                    requested_end_line = Some(requested_end);
-                    window.truncate(kept);
-                    let delivered_end = start_line.saturating_add(window.len() - 1);
-                    rendered = add_line_numbers(&window, start_line);
-                    let expand_hint = if options.should_expand_callable {
-                        "expand=none, "
-                    } else {
-                        ""
-                    };
-                    notices.push(format!(
-                        "[Clipped at L{delivered_end} of requested L{start_line}-L{requested_end} (10 KiB client limit); call read with {expand_hint}offset={} if needed.]",
-                        delivered_end + 1
-                    ));
+                    super::live_options::LiveView::Source => {
+                        if session_cap.is_some() { 0 } else { 4_800 }
+                    }
+                    super::live_options::LiveView::SourceGrouped => 200,
+                    _ => 0,
+                };
+                let existing_notices_bytes: usize = notices.iter().map(|n| n.len() + 1).sum();
+                let max_source_bytes = effective_cap
+                    .saturating_sub(post_render_reserve + trailer_reserve + existing_notices_bytes);
+                if rendered.len() > max_source_bytes && window.len() > 1 {
+                    let clip_notice_reserve = 140usize;
+                    let clip_target = max_source_bytes.saturating_sub(clip_notice_reserve);
+                    let first_line_max = effective_cap.saturating_sub(
+                        post_render_reserve + existing_notices_bytes + clip_notice_reserve,
+                    );
+                    let mut kept = 0usize;
+                    let mut used = 0usize;
+                    for (i, line) in window.iter().enumerate() {
+                        let line_no = start_line + i;
+                        let digits = line_no.checked_ilog10().map_or(1, |d| d as usize + 1);
+                        let row_len = digits + 1 + line.len() + usize::from(i > 0);
+                        let limit_bytes = if kept == 0 {
+                            first_line_max
+                        } else {
+                            clip_target
+                        };
+                        if used.saturating_add(row_len) > limit_bytes {
+                            break;
+                        }
+                        used = used.saturating_add(row_len);
+                        kept += 1;
+                    }
+                    if kept > 0 && kept < window.len() {
+                        let requested_end = start_line.saturating_add(window.len() - 1);
+                        requested_end_line = Some(requested_end);
+                        window.truncate(kept);
+                        let delivered_end = start_line.saturating_add(window.len() - 1);
+                        rendered = add_line_numbers(&window, start_line);
+                        let expand_hint = if options.should_expand_callable {
+                            "expand=none, "
+                        } else {
+                            ""
+                        };
+                        let limit_label = if session_cap.is_some() {
+                            "10 KiB client limit"
+                        } else {
+                            "client delivery limit"
+                        };
+                        notices.push(format!(
+                            "[Clipped at L{delivered_end} of requested L{start_line}-L{requested_end} ({limit_label}); call read with {expand_hint}offset={} if needed.]",
+                            delivered_end + 1
+                        ));
+                    }
                 }
             }
         }

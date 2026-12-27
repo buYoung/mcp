@@ -199,25 +199,40 @@ fn connected_locations(
         byte_cap,
         printed,
     };
+    const MAX_CALLERS_PER_SYMBOL: usize = 3;
+    const MAX_CALLERS_PER_FILE: usize = 6;
     for (entry, relations) in entries.iter().zip(relations_by_file) {
         if let Some(annotations) = caller_annotations {
+            let mut file_callers_added = 0usize;
             for symbol in &entry.listed {
+                if file_callers_added >= MAX_CALLERS_PER_FILE {
+                    break;
+                }
                 let Some((callers, unconfirmed)) =
                     annotations.callers_at(&entry.path, symbol.start_line)
                 else {
                     continue;
                 };
+                let mut symbol_callers_added = 0usize;
                 let sites = callers
                     .iter()
                     .map(|site| (site, ""))
                     .chain(unconfirmed.iter().map(|site| (site, " (unconfirmed)")));
                 for (site, label) in sites {
+                    if symbol_callers_added >= MAX_CALLERS_PER_SYMBOL
+                        || file_callers_added >= MAX_CALLERS_PER_FILE
+                    {
+                        break;
+                    }
                     let caller = site.caller.as_deref().unwrap_or("top-level/unindexed");
                     let row = format!(
                         "- {}:{} {caller} → {}{label}\n",
                         site.path, site.line, symbol.name
                     );
-                    rows.push(((site.path.clone(), site.line), row));
+                    if rows.push(((site.path.clone(), site.line), row)) {
+                        symbol_callers_added += 1;
+                        file_callers_added += 1;
+                    }
                 }
             }
         }

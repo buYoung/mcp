@@ -136,7 +136,7 @@ fn get_code_snippet(source: &RenderSource<'_>, range: &crate::parser::CodeRange)
                 return lines[start..end]
                     .iter()
                     .enumerate()
-                    .map(|(i, line)| format!("{:>6}\u{2192}{}", start + 1 + i, line))
+                    .map(|(i, line)| format!("{}\u{2192}{}", start + 1 + i, line))
                     .collect::<Vec<_>>()
                     .join("\n");
             }
@@ -236,7 +236,7 @@ fn evidence_window(
     let snippet = displayed[window_start..window_end]
         .iter()
         .enumerate()
-        .map(|(i, line)| format!("{:>6}→{}", window_start + i + 1, line))
+        .map(|(i, line)| format!("{}→{}", window_start + i + 1, line))
         .collect::<Vec<_>>()
         .join("\n");
     (snippet, window_start + 1)
@@ -562,7 +562,7 @@ fn get_summary_snippet(source: &RenderSource<'_>, range: &crate::parser::CodeRan
                 return lines[start..end]
                     .iter()
                     .enumerate()
-                    .map(|(i, line)| format!("{:>6}\u{2192}{}", start + 1 + i, line))
+                    .map(|(i, line)| format!("{}\u{2192}{}", start + 1 + i, line))
                     .collect::<Vec<_>>()
                     .join("\n");
             }
@@ -595,7 +595,7 @@ fn get_signature_snippet(
                 let snippet = lines[start..shown_end]
                     .iter()
                     .enumerate()
-                    .map(|(i, line)| format!("{:>6}\u{2192}{}", start + 1 + i, line))
+                    .map(|(i, line)| format!("{}\u{2192}{}", start + 1 + i, line))
                     .collect::<Vec<_>>()
                     .join("\n");
                 let more_lines = symbol_end.saturating_sub(shown_end);

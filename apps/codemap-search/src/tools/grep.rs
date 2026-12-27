@@ -421,8 +421,13 @@ fn paginate_bounded<T: Clone, F: FnMut(&T) -> usize>(
         Some(format!("[No results at offset {offset}; {total} total.]"))
     } else if end < total {
         if byte_capped {
+            let limit_label = if crate::config::session_delivery_byte_cap().is_some() {
+                "10 KiB client limit"
+            } else {
+                "client delivery limit"
+            };
             Some(format!(
-                "[Showing results {}-{} of {} (10 KiB client limit); next_offset={}. Continue with offset={} or narrow path/glob/pattern.]",
+                "[Showing results {}-{} of {} ({limit_label}); next_offset={}. Continue with offset={} or narrow path/glob/pattern.]",
                 start + 1,
                 end,
                 total,
@@ -630,7 +635,7 @@ fn grep_impl(args: &Value, should_capture_bodies: bool) -> Result<LiveOutput, (i
     } else {
         Box::new(entries)
     };
-    let max_columns = if crate::config::session_delivery_byte_cap().is_some() {
+    let max_columns = if crate::config::effective_client_delivery_byte_cap().is_some() {
         600
     } else {
         0
@@ -828,12 +833,12 @@ fn grep_impl(args: &Value, should_capture_bodies: bool) -> Result<LiveOutput, (i
                 .iter()
                 .map(|f| (f.path.clone(), f.occurrences))
                 .collect();
-            let (page, footer) = match crate::config::session_delivery_byte_cap() {
-                Some(session_cap) => paginate_bounded(
+            let (page, footer) = match crate::config::effective_client_delivery_byte_cap() {
+                Some(client_cap) => paginate_bounded(
                     &rows,
                     offset,
                     head_limit,
-                    session_cap.saturating_sub(512),
+                    client_cap.saturating_sub(512),
                     |(p, _)| p.len() + 12,
                 ),
                 None => paginate(&rows, offset, head_limit),
@@ -901,12 +906,13 @@ fn grep_impl(args: &Value, should_capture_bodies: bool) -> Result<LiveOutput, (i
                 });
             }
             let outside_reserve = outside_note.as_ref().map_or(0, |n| n.len() + 2);
-            let (page, footer) = match crate::config::session_delivery_byte_cap() {
-                Some(session_cap) => match options.view {
+            let (page, footer) = match crate::config::effective_client_delivery_byte_cap() {
+                Some(client_cap) => match options.view {
                     super::live_options::LiveView::SourceGrouped
                     | super::live_options::LiveView::Full => {
+                        let is_tight = crate::config::session_delivery_byte_cap().is_some();
                         let reserve = if options.view == super::live_options::LiveView::Full {
-                            2_000 + outside_reserve
+                            (if is_tight { 2_000 } else { 8_192 }) + outside_reserve
                         } else {
                             320 + outside_reserve
                         };
@@ -916,7 +922,7 @@ fn grep_impl(args: &Value, should_capture_bodies: bool) -> Result<LiveOutput, (i
                             &lines,
                             offset,
                             head_limit,
-                            session_cap.saturating_sub(reserve),
+                            client_cap.saturating_sub(reserve),
                             |row| {
                                 let suffix_len = row.text.len().saturating_sub(
                                     row.path.len() + usize::from(show_line_numbers),
@@ -939,7 +945,7 @@ fn grep_impl(args: &Value, should_capture_bodies: bool) -> Result<LiveOutput, (i
                         &lines,
                         offset,
                         head_limit,
-                        session_cap.saturating_sub(320 + outside_reserve),
+                        client_cap.saturating_sub(320 + outside_reserve),
                         |row| row.text.len(),
                     ),
                 },
@@ -1010,12 +1016,12 @@ fn grep_impl(args: &Value, should_capture_bodies: bool) -> Result<LiveOutput, (i
             let total = sorted.len();
             let paths: Vec<String> = sorted.iter().map(|f| f.path.clone()).collect();
             let outside_reserve = outside_note.as_ref().map_or(0, |n| n.len() + 2);
-            let (page, footer) = match crate::config::session_delivery_byte_cap() {
-                Some(session_cap) => paginate_bounded(
+            let (page, footer) = match crate::config::effective_client_delivery_byte_cap() {
+                Some(client_cap) => paginate_bounded(
                     &paths,
                     offset,
                     head_limit,
-                    session_cap.saturating_sub(512 + outside_reserve),
+                    client_cap.saturating_sub(512 + outside_reserve),
                     String::len,
                 ),
                 None => paginate(&paths, offset, head_limit),

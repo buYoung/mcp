@@ -49,7 +49,7 @@ async fn test_redact_search_literal_hints_preserve_safe_labels() {
             let (_, tail) = output.split_once("## Other matches").expect("ranked tail");
             assert!(tail.contains("matched literal: `[REDACTED]`"), "{response}");
         } else {
-            assert!(output.contains("dispatch 리터럴"), "{response}");
+            assert!(output.contains("dispatch literal(s)"), "{response}");
         }
         let response = call(
             &mut client,

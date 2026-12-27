@@ -31,6 +31,7 @@ fn parse_query_catching_panic(
 /// defining sources out of the top ranks; implementations should surface first (the test
 /// files stay in the results, just lower).
 const TEST_PATH_SCORE_WEIGHT: f32 = 0.3;
+const TEST_PATH_PATTERN: &str = r"(?i)((.*/)?(tests?|testing|benches?|__tests__|mocks?|__mocks__|fixtures?|testdata|e2e)/.*|(.*/)?(tests?[_.]|[^/]*(_tests?|_test_helpers?|_specs?|_mocks?|[.]test[.]|[.]spec[.]|[.]mock[.]|[.]stories[.]))[^/]*)";
 /// Post-rank multiplier for files under `examples/` or `example/` directories unless the query
 /// explicitly requests an example or targets the example's path or symbol directly.
 const EXAMPLE_PATH_SCORE_WEIGHT: f32 = 0.3;
@@ -143,17 +144,29 @@ fn is_common_exact_name(name: &str, name_frequency: usize) -> bool {
         || (crate::parser::split_identifier(name).len() <= 1 && name_frequency >= 3)
 }
 
+fn identifier_matches_term(ident: &str, term: &str) -> bool {
+    if ident.eq_ignore_ascii_case(term) {
+        return true;
+    }
+    let allow_prefix = term.len() >= 4;
+    crate::parser::split_identifier(ident)
+        .iter()
+        .any(|sub| sub == term || (allow_prefix && sub.starts_with(term)))
+}
+
 fn term_hits_owner(sym: &ExtractedSymbol, term: &str) -> bool {
-    sym.owner.as_ref().is_some_and(|owner| {
-        owner.to_lowercase().contains(term)
-            || crate::parser::split_identifier(owner)
-                .iter()
-                .any(|t| t.contains(term))
-    })
+    sym.owner
+        .as_ref()
+        .is_some_and(|owner| identifier_matches_term(owner, term))
 }
 
 fn term_hits_path(path: &str, term: &str) -> bool {
-    path.to_lowercase().contains(term)
+    if term.contains('/') || term.contains('.') {
+        return path.to_lowercase().contains(term);
+    }
+    path.split(['/', '\\', '.'])
+        .filter(|segment| !segment.is_empty())
+        .any(|segment| identifier_matches_term(segment, term))
 }
 
 fn owner_query_match(sym: &ExtractedSymbol, query: &QueryTokens) -> bool {
@@ -234,16 +247,7 @@ fn exact_boost_eligible(
 /// "StorageFactory get" actually SELECTS the owned `get` symbol for the detail snippet,
 /// matching the index-side owner tokens added to the symbol field.
 fn term_hits_symbol_name(sym: &ExtractedSymbol, term: &str) -> bool {
-    sym.name.to_lowercase().contains(term)
-        || crate::parser::split_identifier(&sym.name)
-            .iter()
-            .any(|t| t.contains(term))
-        || sym.owner.as_ref().is_some_and(|owner| {
-            owner.to_lowercase().contains(term)
-                || crate::parser::split_identifier(owner)
-                    .iter()
-                    .any(|t| t.contains(term))
-        })
+    identifier_matches_term(&sym.name, term) || term_hits_owner(sym, term)
 }
 
 /// Minimum matched-term count for the partial-coverage promotion: half the query terms,
@@ -493,9 +497,23 @@ fn should_supplement_qualified_query(query: &QueryTokens) -> bool {
 /// True for paths that look like test/bench scaffolding rather than implementation.
 fn is_test_like_path(path: &str) -> bool {
     let lower = path.to_lowercase();
-    let in_test_dir = ["tests/", "test/", "benches/", "bench/", "__tests__/"]
-        .iter()
-        .any(|dir| lower.starts_with(dir) || lower.contains(&format!("/{dir}")));
+    let in_test_dir = [
+        "tests/",
+        "test/",
+        "testing/",
+        "benches/",
+        "bench/",
+        "__tests__/",
+        "mocks/",
+        "mock/",
+        "__mocks__/",
+        "fixtures/",
+        "fixture/",
+        "testdata/",
+        "e2e/",
+    ]
+    .iter()
+    .any(|dir| lower.starts_with(dir) || lower.contains(&format!("/{dir}")));
     let file_name = lower.rsplit('/').next().unwrap_or(&lower);
     let stem = file_name.split('.').next().unwrap_or(file_name);
     in_test_dir
@@ -508,8 +526,12 @@ fn is_test_like_path(path: &str) -> bool {
         || stem.ends_with("_test_helpers")
         || stem.ends_with("_spec")
         || stem.ends_with("_specs")
+        || stem.ends_with("_mock")
+        || stem.ends_with("_mocks")
         || file_name.contains(".test.")
         || file_name.contains(".spec.")
+        || file_name.contains(".mock.")
+        || file_name.contains(".stories.")
 }
 
 /// True when the query explicitly asks for tests, specs, or benchmarks.
@@ -643,19 +665,32 @@ fn production_query_token_coverage(
     let full_path = root.join(file_path);
     let mut bytes = std::fs::read(&full_path).ok()?;
     filter.mask_source(file_path, &mut bytes);
-    let masked_lower = String::from_utf8_lossy(&bytes).to_lowercase();
+    let masked = String::from_utf8_lossy(&bytes);
+    let masked_tokens: HashSet<String> = masked
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        .filter(|word| !word.is_empty())
+        .flat_map(|word| {
+            let mut parts = crate::parser::split_identifier(word);
+            let lower = word.to_ascii_lowercase();
+            if parts.len() != 1 || parts[0] != lower {
+                parts.push(lower);
+            }
+            parts
+        })
+        .collect();
     let rel_path = Path::new(file_path)
         .strip_prefix(root)
         .ok()
         .and_then(Path::to_str)
         .unwrap_or(file_path);
-    let path_lower = rel_path.to_lowercase();
     let covered = query
         .tokens()
         .iter()
         .filter(|token| {
             let term = (*token).as_str();
-            path_lower.contains(term) || masked_lower.contains(term)
+            term_hits_path(rel_path, term)
+                || masked_tokens.contains(term)
+                || (term.len() >= 4 && masked_tokens.iter().any(|tok| tok.starts_with(term)))
         })
         .count();
     Some(covered)
@@ -1080,10 +1115,14 @@ impl SearcherHandle {
             && candidates
                 .iter()
                 .any(|candidate| is_example_path(&candidate.file_path));
-        if is_general_query && (has_auxiliary || has_demoted_example) {
+        let has_demoted_test = !query_requests_tests(&query_tokens)
+            && candidates
+                .iter()
+                .any(|candidate| is_test_like_path(&candidate.file_path));
+        if is_general_query && (has_auxiliary || has_demoted_example || has_demoted_test) {
             // The primary pool remains intact. This second pool prevents repeated generated
-            // declarations, locale keys, and `examples/` files from exhausting recall before
-            // post-ranking runs.
+            // declarations, locale keys, tests/mocks, and `examples/` files from exhausting
+            // recall before post-ranking runs.
             let mut clauses: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Must, query.box_clone())];
             if has_auxiliary {
                 let auxiliary =
@@ -1095,6 +1134,11 @@ impl SearcherHandle {
                 let examples = RegexQuery::from_pattern(EXAMPLE_PATH_PATTERN, self.file_path_field)
                     .map_err(|error| error.to_string())?;
                 clauses.push((Occur::MustNot, Box::new(examples)));
+            }
+            if has_demoted_test {
+                let tests = RegexQuery::from_pattern(TEST_PATH_PATTERN, self.file_path_field)
+                    .map_err(|error| error.to_string())?;
+                clauses.push((Occur::MustNot, Box::new(tests)));
             }
             let implementation_query = BooleanQuery::new(clauses);
             for (score, address) in searcher

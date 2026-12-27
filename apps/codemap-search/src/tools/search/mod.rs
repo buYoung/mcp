@@ -366,7 +366,7 @@ impl CrossPathPresence {
             let paths = literal_count + symbol_count;
             let literal = source.matched_literal_value(literal, &res.matched_literals);
             return Some(format!(
-                "`{literal}` 이름은 {paths}개 경로에 존재 (구현 심볼 {symbol_count} + dispatch 리터럴 {literal_count}) — 둘 다 확인",
+                "`{literal}` appears in {paths} paths ({symbol_count} implementation symbol(s) + {literal_count} dispatch literal(s)) — check both",
             ));
         }
         None
@@ -1870,12 +1870,17 @@ fn finish_detail(
     // A partial page loses its tail or source to the cap; it is compacted when the full
     // detail files alone exceed the threshold. Its relations were skipped above, so the
     // compact page plans them over the same files.
+    // When the delivery cap itself exceeds the compact threshold, checking
+    // `primary_bytes_before_defer` prevents `defer_bodies` from shrinking a >32 KiB page
+    // into a half-deferred deadzone just below 32 KiB.
+    let exceeds_compact_before_defer = byte_cap > COMPACT_OUTPUT_THRESHOLD_BYTES
+        && primary_bytes_before_defer > COMPACT_OUTPUT_THRESHOLD_BYTES;
     let should_compact = if is_tight_session_cap {
         primary_bytes_before_defer > byte_cap || is_partial || text.len() > byte_cap
     } else if is_partial {
-        files_end > COMPACT_OUTPUT_THRESHOLD_BYTES
+        files_end > COMPACT_OUTPUT_THRESHOLD_BYTES || exceeds_compact_before_defer
     } else {
-        text.len() > COMPACT_OUTPUT_THRESHOLD_BYTES
+        text.len() > COMPACT_OUTPUT_THRESHOLD_BYTES || exceeds_compact_before_defer
     };
     let compact_entries = compact_entries.filter(|_| should_compact);
     let after_files = text.get(files_end..).unwrap_or_default().to_string();
@@ -1949,24 +1954,35 @@ fn finish_detail(
                 page.text.push_str(&call_candidate_text);
                 page.text.push_str(&output.text[phrase_start..]);
             } else {
-                // The same planned tail, shown when the compact page leaves room for it.
-                let omitted_detail_count =
-                    detail_result_count.saturating_sub(rendered_detail_count);
+                // Preserve the ranked tail (including any detail files the planner could
+                // not fit) whenever the compact page leaves room for it.
                 let mut is_tail_shown = false;
-                if is_planner_capped {
-                    if omitted_detail_count > 0 || !remaining_results.is_empty() {
-                        page.text.push_str(&tail_omission_note(
-                            omitted_detail_count + remaining_results.len(),
-                        ));
-                    }
-                } else if !remaining_results.is_empty() {
-                    let tail = ranked_tail(&remaining_results);
+                let tail_results: Vec<&crate::index::SearchResult> = if is_planner_capped {
+                    detail_indices
+                        .get(rendered_detail_count..)
+                        .into_iter()
+                        .flatten()
+                        .map(|index| &results[*index])
+                        .chain(remaining_results.iter().copied())
+                        .collect()
+                } else {
+                    remaining_results.clone()
+                };
+                if !tail_results.is_empty() {
+                    let tail = ranked_tail(&tail_results);
                     if page.text.len() + tail.len() <= byte_cap {
                         page.text.push_str(&tail);
                         is_tail_shown = true;
                     } else {
-                        page.text
-                            .push_str(&tail_omission_note(remaining_results.len()));
+                        let tail_budget = byte_cap.saturating_sub(page.text.len());
+                        let (bounded_tail, complete) =
+                            ranked_tail_bounded(&tail_results, tail_budget);
+                        if !bounded_tail.is_empty() {
+                            page.text.push_str(&bounded_tail);
+                            is_tail_shown = complete;
+                        } else {
+                            page.text.push_str(&tail_omission_note(tail_results.len()));
+                        }
                     }
                 }
                 page.text.push_str(&call_candidate_text);
