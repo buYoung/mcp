@@ -4,9 +4,11 @@ use crate::parser::{ExtractedFile, ExtractedLiteral, ExtractedSymbol, QueryToken
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, ConstScoreQuery, Occur, Query, QueryParser, RegexQuery};
-use tantivy::schema::{Field, Value};
-use tantivy::{DocAddress, TantivyDocument};
+use tantivy::query::{
+    BooleanQuery, ConstScoreQuery, Occur, Query, QueryParser, RegexQuery, TermQuery,
+};
+use tantivy::schema::{Field, IndexRecordOption, Value};
+use tantivy::{DocAddress, TantivyDocument, Term};
 
 /// Runs a query-parse attempt and converts a panic into `None`. tantivy 0.26's
 /// query grammar `panic!`s instead of returning `Err` on some adversarial inputs
@@ -31,7 +33,25 @@ fn parse_query_catching_panic(
 /// defining sources out of the top ranks; implementations should surface first (the test
 /// files stay in the results, just lower).
 const TEST_PATH_SCORE_WEIGHT: f32 = 0.3;
-const TEST_PATH_PATTERN: &str = r"(?i)((.*/)?(tests?|testing|benches?|__tests__|mocks?|__mocks__|fixtures?|testdata|e2e)/.*|(.*/)?(tests?[_.]|[^/]*(_tests?|_test_helpers?|_specs?|_mocks?|[.]test[.]|[.]spec[.]|[.]mock[.]|[.]stories[.]))[^/]*)";
+/// Lowercase path tokens excluded in the secondary implementation recall pool when the query
+/// does not ask for tests. Evaluated as O(1) TermQueries on `file_path_parts_field` instead of
+/// a large FST RegexQuery over `file_path_field`.
+const TEST_PATH_TERMS: &[&str] = &[
+    "test",
+    "tests",
+    "testing",
+    "bench",
+    "benches",
+    "mock",
+    "mocks",
+    "fixture",
+    "fixtures",
+    "testdata",
+    "e2e",
+    "spec",
+    "specs",
+    "stories",
+];
 /// Post-rank multiplier for files under `examples/` or `example/` directories unless the query
 /// explicitly requests an example or targets the example's path or symbol directly.
 const EXAMPLE_PATH_SCORE_WEIGHT: f32 = 0.3;
@@ -1136,9 +1156,13 @@ impl SearcherHandle {
                 clauses.push((Occur::MustNot, Box::new(examples)));
             }
             if has_demoted_test {
-                let tests = RegexQuery::from_pattern(TEST_PATH_PATTERN, self.file_path_field)
-                    .map_err(|error| error.to_string())?;
-                clauses.push((Occur::MustNot, Box::new(tests)));
+                for term in TEST_PATH_TERMS {
+                    let query = TermQuery::new(
+                        Term::from_field_text(self.file_path_parts_field, term),
+                        IndexRecordOption::Basic,
+                    );
+                    clauses.push((Occur::MustNot, Box::new(query)));
+                }
             }
             let implementation_query = BooleanQuery::new(clauses);
             for (score, address) in searcher
