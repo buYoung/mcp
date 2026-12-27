@@ -842,6 +842,7 @@ impl<'a> SourceResolver<'a> {
                 "attribute"
                     | "member_expression"
                     | "field_expression"
+                    | "selector_expression"
                     | "scoped_identifier"
                     | "qualified_identifier"
             )

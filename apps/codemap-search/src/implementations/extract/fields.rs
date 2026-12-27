@@ -83,6 +83,39 @@ fn declared_fields<'a>(
             .child_by_field_name("name")
             .map(|field| named(text(field, source), node.child_by_field_name("type")))
             .unwrap_or_default(),
+        // Go struct fields (`store *Store`, `a, b *Store`, and embedded `*BaseStore`).
+        "field_declaration" if language == "go" => {
+            let typ = node.child_by_field_name("type");
+            let mut cursor = node.walk();
+            let names: Vec<Node<'a>> = node.children_by_field_name("name", &mut cursor).collect();
+            if !names.is_empty() {
+                names
+                    .into_iter()
+                    .map(|field| (text(field, source).to_string(), typ))
+                    .collect()
+            } else {
+                let mut inner = typ;
+                while let Some(cur) = inner {
+                    if cur.kind() == "pointer_type" {
+                        inner = cur.named_child(0);
+                    } else {
+                        break;
+                    }
+                }
+                inner
+                    .and_then(|node| reference(node, source))
+                    .map(|base| {
+                        let field_name = base
+                            .name
+                            .rsplit('.')
+                            .next()
+                            .unwrap_or(&base.name)
+                            .to_string();
+                        vec![(field_name, typ)]
+                    })
+                    .unwrap_or_default()
+            }
+        }
         // Java/Groovy/C++ fields and C# field declarations.
         "field_declaration" | "variable_declaration" => {
             let typ = node.child_by_field_name("type");

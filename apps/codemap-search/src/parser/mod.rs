@@ -566,6 +566,9 @@ fn call_name_and_receiver(function_node: Node, source: &[u8]) -> Option<(String,
             Some(operand) => call_name_and_receiver(operand, source),
             None => find_name(function_node, source).map(|name| (name, None)),
         },
+        "index_expression" | "index_list_expression" => function_node
+            .child_by_field_name("operand")
+            .and_then(|operand| call_name_and_receiver(operand, source)),
         "parenthesized_expression" | "parenthesized_declarator" => {
             for child_index in 0..function_node.child_count() {
                 let child = function_node.child(child_index).unwrap();

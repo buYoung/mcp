@@ -1476,6 +1476,56 @@ impl<'a> SourceResolver<'a> {
         self.rust_lookup(file, range, path, kind, depth)
     }
 
+    fn go_directory_package(&self, directory: &Path) -> Option<String> {
+        let packages: HashSet<_> = self
+            .files
+            .iter()
+            .filter(|file| {
+                file.file_path.ends_with(".go")
+                    && !file.file_path.ends_with("_test.go")
+                    && self.root.join(&file.file_path).parent() == Some(directory)
+            })
+            .filter_map(|file| self.go_package(&file.file_path))
+            .collect();
+        if packages.len() != 1 {
+            return None;
+        }
+        packages.into_iter().next()
+    }
+
+    fn go_lookup_in_directory(
+        &self,
+        directory: &Path,
+        package: Option<&str>,
+        name: &str,
+        kind: &str,
+    ) -> Option<Target<'a>> {
+        let candidates: Vec<_> = self
+            .candidates(name, kind)
+            .into_iter()
+            .filter(|target| {
+                target.file.file_path.ends_with(".go")
+                    && self.root.join(&target.file.file_path).parent() == Some(directory)
+                    && self.go_package(&target.file.file_path).as_deref() == package
+                    && target.symbol.flags.is_exported
+                    && self.is_current_target(*target)
+            })
+            .collect();
+        let mut visible = Vec::new();
+        for target in candidates {
+            let Some(target_source) = self.source(&target.file.file_path) else {
+                continue;
+            };
+            let Some(declaration) = node_at(&target_source, &target.symbol.range) else {
+                continue;
+            };
+            if scope(declaration).kind() == "source_file" {
+                visible.push(target);
+            }
+        }
+        unique(visible)
+    }
+
     fn go_lookup(
         &self,
         file: &'a ExtractedFile,
@@ -1490,12 +1540,35 @@ impl<'a> SourceResolver<'a> {
                 return None;
             }
             let imports = &source.extracted.navigation.as_ref()?.imports;
-            let import = imports.iter().find(|import| import.local_name == alias)?;
-            (
-                self.go_import_directory(&file.file_path, import.source.as_deref()?)?,
-                name,
-                true,
-            )
+            let resolved_dir = imports
+                .iter()
+                .find(|import| import.local_name == alias)
+                .and_then(|import| {
+                    self.go_import_directory(&file.file_path, import.source.as_deref()?)
+                })
+                .or_else(|| {
+                    // Go package name can differ from its directory or major-version suffix
+                    // (e.g. `.../pkg/foo-bar` with `package foobar`, or `.../foo/v2` with
+                    // `package foo`). Match unaliased imports by declared target package name.
+                    let matches: Vec<PathBuf> = imports
+                        .iter()
+                        .filter(|import| {
+                            import.kind == ImportKind::Named
+                                && import.imported_name.as_deref()
+                                    == Some(import.local_name.as_str())
+                        })
+                        .filter_map(|import| {
+                            let dir = self.go_import_directory(
+                                &file.file_path,
+                                import.source.as_deref()?,
+                            )?;
+                            (self.go_directory_package(&dir).as_deref() == Some(alias))
+                                .then_some(dir)
+                        })
+                        .collect();
+                    (matches.len() == 1).then(|| matches.into_iter().next().unwrap())
+                })?;
+            (resolved_dir, name, true)
         } else {
             if source
                 .extracted
@@ -1518,20 +1591,7 @@ impl<'a> SourceResolver<'a> {
             )
         };
         let package = if imported {
-            let packages: HashSet<_> = self
-                .files
-                .iter()
-                .filter(|file| {
-                    file.file_path.ends_with(".go")
-                        && !file.file_path.ends_with("_test.go")
-                        && self.root.join(&file.file_path).parent() == Some(directory.as_path())
-                })
-                .filter_map(|file| self.go_package(&file.file_path))
-                .collect();
-            if packages.len() != 1 {
-                return None;
-            }
-            packages.into_iter().next()
+            Some(self.go_directory_package(&directory)?)
         } else {
             self.go_package(&file.file_path)
         };
@@ -1573,7 +1633,29 @@ impl<'a> SourceResolver<'a> {
             }
         }
         let _ = depth;
-        unique(visible)
+        if let Some(found) = unique(visible) {
+            return Some(found);
+        }
+        // Go dot imports (`import . "pkg"`) expose exported declarations directly in file scope.
+        if !imported {
+            if let Some(navigation) = source.extracted.navigation.as_ref() {
+                let dot_targets: Vec<_> = navigation
+                    .imports
+                    .iter()
+                    .filter(|import| import.kind == ImportKind::Glob)
+                    .filter_map(|import| {
+                        let dir =
+                            self.go_import_directory(&file.file_path, import.source.as_deref()?)?;
+                        let pkg = self.go_directory_package(&dir)?;
+                        self.go_lookup_in_directory(&dir, Some(&pkg), name, kind)
+                    })
+                    .collect();
+                if let Some(found) = unique(dot_targets) {
+                    return Some(found);
+                }
+            }
+        }
+        None
     }
 
     fn rust_lookup(
@@ -2104,9 +2186,12 @@ impl<'a> SourceResolver<'a> {
         while matches!(
             function.kind(),
             "generic_function" | "parenthesized_expression"
-        ) {
+        ) || (file.file_path.ends_with(".go")
+            && matches!(function.kind(), "index_expression" | "index_list_expression"))
+        {
             function = function
                 .child_by_field_name("function")
+                .or_else(|| function.child_by_field_name("operand"))
                 .or_else(|| function.named_child(0))?;
         }
         if matches!(function.kind(), "identifier" | "scoped_identifier") {
@@ -2155,13 +2240,19 @@ impl<'a> SourceResolver<'a> {
                 return Some(target);
             }
         }
-        if let Some(binding) = self.local_binding(file, node, receiver_text) {
+        let is_go = file.file_path.ends_with(".go");
+        let is_rust = file.file_path.ends_with(".rs");
+        let binding = self.local_binding(file, node, receiver_text);
+        let mut go_interface_owners = Vec::new();
+        if let Some(binding) = binding.as_ref() {
             if binding.is_precise {
-                let is_rust = file.file_path.ends_with(".rs");
                 for (typ, is_option_wrapper) in binding.candidate_types(is_rust) {
                     if let Some(owner) = self.lookup(file, &call.range, &typ, "type", 0) {
                         if let Some(target) = self.method(owner, &call.name, binding.is_precise) {
                             return Some(target);
+                        }
+                        if is_go && owner.symbol.kind == "interface" {
+                            go_interface_owners.push(owner);
                         }
                     }
                     if is_option_wrapper && is_std_option_method(&call.name) {
@@ -2170,8 +2261,17 @@ impl<'a> SourceResolver<'a> {
                 }
             }
         }
-        if file.file_path.ends_with(".rs") {
-            return self.dispatched_call(file, call);
+        if is_rust || is_go {
+            if let Some(target) = self.dispatched_call(file, call) {
+                return Some(target);
+            }
+        }
+        // Polymorphic Go interfaces (2+ concrete implementations) stay unresolved by
+        // `dispatched_call`; fall back to the interface's own `method_elem` declaration.
+        for owner in go_interface_owners {
+            if let Some(target) = self.go_interface_method(owner, &call.name) {
+                return Some(target);
+            }
         }
         None
     }
@@ -2209,6 +2309,50 @@ impl<'a> SourceResolver<'a> {
                 })
                 .collect(),
         )
+    }
+
+    fn go_interface_method(&self, owner: Target<'a>, name: &str) -> Option<Target<'a>> {
+        let candidates: Vec<_> = self
+            .targets_named(name)
+            .into_iter()
+            .filter(|target| {
+                target.file.file_path == owner.file.file_path
+                    && target.symbol.kind == "fn"
+                    && target.symbol.owner.as_deref() == Some(&owner.symbol.name)
+                    && self.is_current_target(*target)
+                    && self.is_go_interface_method_elem(*target, owner)
+            })
+            .map(|mut target| {
+                target.is_precise = true;
+                target
+            })
+            .collect();
+        unique(candidates)
+    }
+
+    fn is_go_interface_method_elem(&self, target: Target<'a>, owner: Target<'a>) -> bool {
+        let Some(source) = self.source(&target.file.file_path) else {
+            return false;
+        };
+        let Some(mut node) = node_at(&source, &target.symbol.range) else {
+            return false;
+        };
+        if node.kind() != "method_elem" {
+            return false;
+        }
+        while let Some(parent) = node.parent() {
+            node = parent;
+            if node.kind() == "type_spec" {
+                let range = CodeRange {
+                    start_line: node.start_position().row + 1,
+                    start_col: node.start_position().column + 1,
+                    end_line: node.end_position().row + 1,
+                    end_col: node.end_position().column + 1,
+                };
+                return range == owner.symbol.range;
+            }
+        }
+        false
     }
 
     fn is_inherent_method(&self, target: Target<'a>, owner: Target<'a>) -> bool {
@@ -2314,7 +2458,13 @@ impl<'a> SourceResolver<'a> {
                     let explicit_type = node
                         .child_by_field_name("type")
                         .and_then(|typ| text(typ, &source))
-                        .map(str::to_string);
+                        .map(str::to_string)
+                        .or_else(|| {
+                            file.file_path
+                                .ends_with(".go")
+                                .then(|| self.go_binding_rhs_type(file, &source, node, name))
+                                .flatten()
+                        });
                     let inferred = binding.type_name.clone().or_else(|| {
                         binding
                             .value_type
@@ -2371,6 +2521,137 @@ impl<'a> SourceResolver<'a> {
             .into_iter()
             .max_by_key(|(size, position, _)| (std::cmp::Reverse(*size), *position))
             .map(|(_, _, binding)| binding)
+    }
+
+    /// Extract a statically proven Go type for `name` from a `short_var_declaration` (`:=`)
+    /// or untyped `var_spec` initializer: `&Type{}`, `Type{}`, `new(Type)`, `x.(Type)`, or
+    /// a direct workspace constructor call (`NewFoo(...)` / `pkg.NewFoo(...)`).
+    fn go_binding_rhs_type(
+        &self,
+        file: &ExtractedFile,
+        source: &Source,
+        decl: Node,
+        name: &str,
+    ) -> Option<String> {
+        let file = self.file_by_path(&file.file_path)?;
+        let (lhs_index, lhs_count, rhs_list) = match decl.kind() {
+            "short_var_declaration" => {
+                let left = decl.child_by_field_name("left")?;
+                let mut cursor = left.walk();
+                let lhs_nodes: Vec<Node> = left.named_children(&mut cursor).collect();
+                let idx = lhs_nodes
+                    .iter()
+                    .position(|child| text(*child, source) == Some(name))?;
+                (idx, lhs_nodes.len(), decl.child_by_field_name("right")?)
+            }
+            "var_spec" => {
+                let mut cursor = decl.walk();
+                let lhs_nodes: Vec<Node> = decl
+                    .children_by_field_name("name", &mut cursor)
+                    .collect();
+                let idx = lhs_nodes
+                    .iter()
+                    .position(|child| text(*child, source) == Some(name))?;
+                (idx, lhs_nodes.len(), decl.child_by_field_name("value")?)
+            }
+            _ => return None,
+        };
+        let mut cursor = rhs_list.walk();
+        let rhs_nodes: Vec<Node> = rhs_list.named_children(&mut cursor).collect();
+        let expr = if rhs_nodes.len() == lhs_count {
+            rhs_nodes[lhs_index]
+        } else if rhs_nodes.len() == 1 {
+            rhs_nodes[0]
+        } else {
+            return None;
+        };
+        let mut expr = expr;
+        while expr.kind() == "parenthesized_expression" {
+            expr = expr.named_child(0)?;
+        }
+        if expr.kind() == "unary_expression"
+            && expr
+                .child_by_field_name("operator")
+                .and_then(|op| text(op, source))
+                == Some("&")
+        {
+            expr = expr.child_by_field_name("operand")?;
+        }
+        match expr.kind() {
+            "composite_literal" if rhs_nodes.len() == lhs_count => expr
+                .child_by_field_name("type")
+                .and_then(|typ| text(typ, source))
+                .map(str::to_string),
+            "type_assertion_expression" if lhs_index == 0 => expr
+                .child_by_field_name("type")
+                .and_then(|typ| text(typ, source))
+                .map(str::to_string),
+            "call_expression" => {
+                let mut func = expr.child_by_field_name("function")?;
+                while matches!(
+                    func.kind(),
+                    "parenthesized_expression" | "index_expression" | "index_list_expression"
+                ) {
+                    func = func
+                        .child_by_field_name("operand")
+                        .or_else(|| func.named_child(0))?;
+                }
+                let func_text = text(func, source)?;
+                if func_text == "new" && rhs_nodes.len() == lhs_count {
+                    let args = expr.child_by_field_name("arguments")?;
+                    if args.named_child_count() == 1 {
+                        return args
+                            .named_child(0)
+                            .and_then(|arg| text(arg, source))
+                            .map(str::to_string);
+                    }
+                    return None;
+                }
+                // Direct package/same-package constructor call (`NewSvc()` or `pkg.NewSvc()`).
+                if !matches!(func.kind(), "identifier" | "selector_expression") {
+                    return None;
+                }
+                let call_range = CodeRange {
+                    start_line: expr.start_position().row + 1,
+                    start_col: expr.start_position().column + 1,
+                    end_line: expr.end_position().row + 1,
+                    end_col: expr.end_position().column + 1,
+                };
+                let target = self.go_lookup(file, &call_range, func_text, "call", 0)?;
+                let target_source = self.source(&target.file.file_path)?;
+                let target_node = node_at(&target_source, &target.symbol.range)?;
+                if !matches!(target_node.kind(), "function_declaration" | "method_declaration") {
+                    return None;
+                }
+                let result = target_node.child_by_field_name("result")?;
+                let ret_type_node = if result.kind() == "parameter_list" {
+                    let mut rc = result.walk();
+                    let params: Vec<Node> = result.named_children(&mut rc).collect();
+                    let param = params.get(lhs_index)?;
+                    param.child_by_field_name("type").or(Some(*param))?
+                } else if lhs_index == 0 {
+                    result
+                } else {
+                    return None;
+                };
+                let raw_ret = text(ret_type_node, &target_source)?;
+                let stripped = strip_type_prefix(raw_ret);
+                let head = stripped.split('[').next()?.trim();
+                if !is_valid_type_path(head) || head == "error" {
+                    return None;
+                }
+                if head.contains('.') {
+                    return Some(head.to_string());
+                }
+                // Re-qualify with the caller's package alias when target lives in another package.
+                if let Some((pkg_alias, _)) = func_text.split_once('.') {
+                    Some(format!("{pkg_alias}.{head}"))
+                } else {
+                    Some(head.to_string())
+                }
+            }
+            _ => None,
+        }
     }
 }
 
@@ -2487,7 +2768,7 @@ fn is_valid_type_path(typ: &str) -> bool {
 impl Binding {
     fn as_type(&self) -> Option<(String, bool)> {
         let typ = strip_type_prefix(self.typ.as_deref()?);
-        let typ = typ.split('<').next()?.trim();
+        let typ = typ.split(['<', '[']).next()?.trim();
         is_valid_type_path(typ).then(|| (typ.to_string(), self.is_precise))
     }
 
@@ -2505,7 +2786,10 @@ impl Binding {
             let trimmed = strip_type_prefix(current);
             let (head, inner) = match trimmed.split_once('<') {
                 Some((head, rest)) => (head.trim(), rest.trim_end().strip_suffix('>')),
-                None => (trimmed, None),
+                None => match trimmed.split_once('[') {
+                    Some((head, rest)) => (head.trim(), rest.trim_end().strip_suffix(']')),
+                    None => (trimmed, None),
+                },
             };
             if !is_valid_type_path(head) {
                 break;

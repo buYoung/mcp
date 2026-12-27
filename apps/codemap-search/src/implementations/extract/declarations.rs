@@ -373,17 +373,29 @@ pub(super) fn type_declaration(
             }
             if typ.kind() == "struct_type" {
                 if let Some(fields) = child(typ, &["field_declaration_list"]) {
-                    if children(fields).iter().any(|node| {
-                        node.kind() == "field_declaration"
-                            && node.child_by_field_name("name").is_none()
-                    }) {
-                        record.is_complete = false;
+                    for field in children(fields) {
+                        if field.kind() == "field_declaration"
+                            && field.child_by_field_name("name").is_none()
+                        {
+                            let mut embedded = field.child_by_field_name("type");
+                            while let Some(cur) = embedded {
+                                if cur.kind() == "pointer_type" {
+                                    embedded = cur.named_child(0);
+                                } else {
+                                    break;
+                                }
+                            }
+                            if let Some(base) = embedded.and_then(|node| reference(node, source)) {
+                                if !record.bases.iter().any(|old| {
+                                    old.name == base.name && old.arguments == base.arguments
+                                }) {
+                                    record.bases.push(base);
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-        if !record.parameters.is_empty() {
-            record.is_complete = false;
         }
     }
     record

@@ -3,7 +3,9 @@
 use std::sync::OnceLock;
 use tree_sitter::{Language, Node, Query};
 
-use super::{contains_case_insensitive, generic_find_owner, is_inside_function, LanguageSpec};
+use super::{
+    contains_case_insensitive, generic_find_owner, is_inside_function, LanguageSpec, NameDecision,
+};
 
 // Go: all named types are `type_spec`; struct vs interface vs alias is resolved in
 // code from the `type:` child (see the `symbol.gotype` arm) to avoid referencing
@@ -185,6 +187,27 @@ impl LanguageSpec for GoSpec {
         trimmed.starts_with("import ") || trimmed.starts_with("import(")
     }
 
+    fn name_for_capture(
+        &self,
+        capture_name: &str,
+        node: Node,
+        _kind: &str,
+        _ext: &str,
+        _source: &[u8],
+        _asm_meta_kind_text: &Option<String>,
+    ) -> Option<NameDecision> {
+        if capture_name == "symbol.variable"
+            && is_inside_function(
+                node,
+                &["function_declaration", "method_declaration", "func_literal"],
+            )
+        {
+            Some(NameDecision::Skip)
+        } else {
+            None
+        }
+    }
+
     fn refine_kind(&self, capture_name: &str, node: Node, kind: &'static str) -> &'static str {
         if capture_name == "symbol.gotype" {
             go_type_kind(node)
@@ -270,7 +293,12 @@ impl LanguageSpec for GoSpec {
     }
 
     fn owner_passthrough_kinds(&self, _ext: &str) -> &'static [&'static str] {
-        &["interface_type", "type_declaration"]
+        &[
+            "interface_type",
+            "struct_type",
+            "field_declaration_list",
+            "type_declaration",
+        ]
     }
 
     fn owner_for_container<'a>(&self, current: Node<'a>, source: &[u8]) -> Option<Option<String>> {
