@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(os.environ.get("CODEMAP_BENCH_REPO") or Path(__file__).resolve().parents[2])
 sys.path.insert(0, str(REPO))
 
 
@@ -270,8 +270,10 @@ def grade_answer(
     grade_dir: Path,
     seed: int,
     answer_id: str,
+    custom_evidence: dict | None = None,
+    custom_source_commit: str | None = None,
 ) -> dict:
-    from benchmark.pi import pi_grader, route_grading
+    from benchmark.pi import pi_grader, route_grading, support
 
     grade_dir.mkdir(parents=True, exist_ok=True)
     run_obj = {
@@ -280,12 +282,65 @@ def grade_answer(
         "conditions_valid": True,
         "answer_eligible": True,
     }
-    pkt, registry, _warnings = route_grading.packet(
-        question, [run_obj], baseline_source, grade_dir, seed, corpus=None
+    if custom_evidence is not None:
+        ident, masked, replacements, positions, _flags = support.mask_answer(
+            run_obj, baseline_source, grade_dir, seed=seed
+        )
+        units = support.units(masked)
+        citations = route_grading.citation_index(masked)
+        sources = route_grading.citation_sources(citations, baseline_source, None)
+        record = {
+            "run_id": answer_id,
+            "question_id": question["id"],
+            "answer": answer_text,
+            "blinded_answer": masked,
+            "blinding": replacements,
+            "positions": positions,
+            "units": units,
+            "citation_index": sources,
+        }
+        blind_id = ident
+        rubric = json.loads((REPO / "benchmark/pi/data/grafana-routes-v6/grading.json").read_text(encoding="utf-8"))
+        ev_map = custom_evidence.get("evidence", custom_evidence) if isinstance(custom_evidence, dict) else {}
+        pkt = {
+            "schema_version": 1,
+            "question_id": question["id"],
+            "prompt": question["prompt"],
+            "source_commit": custom_source_commit or "custom",
+            "facts": question["facts"],
+            "rubric": rubric,
+            "private_evidence": {key: ev_map[key] for key in question.get("evidence_ids", []) if key in ev_map},
+            "non_scoring_notes": {key: question.get(key, []) for key in ("context_notes", "claim_review_notes")},
+            "wrong_claim_examples": question.get("wrong_claims", []),
+            "answers": [
+                {
+                    "answer_id": ident,
+                    "answer": masked,
+                    "answer_units": [{"id": u["id"], "text": u["text"]} for u in units],
+                    "citation_index": sources,
+                }
+            ],
+            "citation_index_role": "advisory source navigation; the LLM judges the original answer against fixed-source evidence",
+        }
+    else:
+        pkt, registry, _warnings = route_grading.packet(
+            question, [run_obj], baseline_source, grade_dir, seed, corpus=None
+        )
+        blind_id, record = next(iter(registry.items()))
+
+    schema = route_grading.judgment_schema(
+        question,
+        [u["id"] for u in record["units"]],
+        [c["id"] for c in record["citation_index"]],
     )
-    blind_id, record = next(iter(registry.items()))
-    prompt = route_grading.grader_prompt(pkt)
-    schema = route_grading.judgment_schema(question)
+    prompt = (
+        route_grading.INSTRUCTIONS
+        + "추가 설명 없이 JSON object 하나만 응답한다. 다음 judgment schema를 반드시 따른다.\n"
+        + "judgment_schema:\n"
+        + route_grading.canonical(schema)
+        + "\ngrading_packet:\n"
+        + route_grading.canonical(pkt)
+    )
     settings = {
         "preparation_only": False,
         "grader_backend": "pi",
@@ -333,7 +388,11 @@ def main() -> int:
     args = parser.parse_args()
 
     os.environ["CODEMAP_BENCH_CACHE"] = str(args.cache.resolve())
+    if args.target in ("grafana", "zed"):
+        os.environ["CODEMAP_BENCH_TARGET"] = args.target
     dataset, _ = load_dataset(args.target, args.dataset)
+    custom_evidence = dataset.get("evidence") if args.target == "custom" else None
+    custom_source_commit = (dataset.get("source") or {}).get("commit") if args.target == "custom" else None
     baseline_source = args.baseline_source or (args.cache / "route-preparation/baselines/codemap-search/source")
     if not baseline_source.is_dir():
         raise SystemExit(f"Prepared baseline source not found: {baseline_source}")
@@ -373,6 +432,8 @@ def main() -> int:
                     grade_dir=slot_dir / "grade",
                     seed=20260907 + rep,
                     answer_id=slot_name,
+                    custom_evidence=custom_evidence,
+                    custom_source_commit=custom_source_commit,
                 )
                 row = {
                     "repeat": rep,
