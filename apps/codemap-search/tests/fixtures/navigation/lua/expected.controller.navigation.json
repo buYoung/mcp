@@ -57,8 +57,8 @@
   ],
   "imports": [
     {
-      "localName": "request",
-      "importedName": "request",
+      "localName": "request_module",
+      "importedName": "request_module",
       "source": "./request",
       "kind": "named",
       "range": {

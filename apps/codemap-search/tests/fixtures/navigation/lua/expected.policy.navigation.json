@@ -36,8 +36,8 @@
   ],
   "imports": [
     {
-      "localName": "rule",
-      "importedName": "rule",
+      "localName": "rule_module",
+      "importedName": "rule_module",
       "source": "./rule",
       "kind": "named",
       "range": {

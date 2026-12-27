@@ -513,15 +513,66 @@ fn collect_fair_trailers(
         return Vec::new();
     }
     let run = |shared: Option<&SharedTrailerContext<'_, '_>>| -> Vec<String> {
+        let prechecked = shared.and_then(|ctx| {
+            let [anchor] = output.anchors.as_slice() else {
+                return None;
+            };
+            let path = anchor.file_path.as_str();
+            let indexed = ctx
+                .snapshot
+                .call_lookup()
+                .file_index(path)
+                .or_else(|| {
+                    ctx.files
+                        .binary_search_by(|file| file.file_path.as_str().cmp(path))
+                        .ok()
+                })
+                .and_then(|pos| ctx.files.get(pos))
+                .map(|file| &**file);
+            Some(diagnostics::precheck_file(
+                indexed,
+                &ctx.root.join(path),
+                ctx.snapshot.flows().digest(path),
+            ))
+        });
         let query = |idx: usize, cap: usize| -> Option<ComputedTrailer> {
             let cap = cap.min(total_budget.saturating_sub(1));
             match idx {
-                0 => outside_callers::compute_with_resolver(engine, output, cap, shared),
-                1 => outside_callees::compute_with_resolver(engine, output, cap, shared),
-                2 => implementations_trailer::trailer(engine, output, cap)
-                    .map(ComputedTrailer::fixed),
-                3 => shared_keys::trailer(engine, output, cap).map(ComputedTrailer::fixed),
-                _ => importers::compute_with_resolver(engine, output, cap, shared),
+                0 => outside_callers::compute_with_resolver(
+                    engine,
+                    output,
+                    cap,
+                    shared,
+                    prechecked.as_ref(),
+                ),
+                1 => outside_callees::compute_with_resolver(
+                    engine,
+                    output,
+                    cap,
+                    shared,
+                    prechecked.as_ref(),
+                ),
+                2 => implementations_trailer::compute_with_context(
+                    engine,
+                    output,
+                    cap,
+                    shared,
+                    prechecked.as_ref(),
+                ),
+                3 => shared_keys::compute_with_context(
+                    engine,
+                    output,
+                    cap,
+                    shared,
+                    prechecked.as_ref(),
+                ),
+                _ => importers::compute_with_resolver(
+                    engine,
+                    output,
+                    cap,
+                    shared,
+                    prechecked.as_ref(),
+                ),
             }
         };
         let computed: [Option<ComputedTrailer>; 5] = [

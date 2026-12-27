@@ -6,4 +6,3 @@
 (part_directive) @nav.import
 (part_of_directive) @nav.import
 (local_variable_declaration) @local.scope
-(identifier) @local.reference

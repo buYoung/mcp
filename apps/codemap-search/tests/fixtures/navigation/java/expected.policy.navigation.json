@@ -265,6 +265,30 @@
             "receiverKind": "value"
           },
           {
+            "name": "name",
+            "range": {
+              "startLine": 13,
+              "startCol": 22,
+              "endLine": 13,
+              "endCol": 32
+            },
+            "receiver": {
+              "name": "Rule",
+              "arguments": [],
+              "range": {
+                "startLine": 13,
+                "startCol": 22,
+                "endLine": 13,
+                "endCol": 32
+              }
+            },
+            "namespace": "OrderPolicy",
+            "enclosingSymbol": "evaluate",
+            "argumentCount": null,
+            "conditions": [],
+            "receiverKind": "type"
+          },
+          {
             "name": "isEmpty",
             "range": {
               "startLine": 15,
@@ -372,6 +396,17 @@
         "startCol": 34,
         "endLine": 12,
         "endCol": 51
+      },
+      "scopeId": 1000019
+    },
+    {
+      "name": "name",
+      "receiver": "Rule",
+      "range": {
+        "startLine": 13,
+        "startCol": 22,
+        "endLine": 13,
+        "endCol": 32
       },
       "scopeId": 1000019
     },

@@ -78,8 +78,8 @@
   ],
   "imports": [
     {
-      "localName": "job",
-      "importedName": "job",
+      "localName": "job_module",
+      "importedName": "job_module",
       "source": "./job",
       "kind": "named",
       "range": {

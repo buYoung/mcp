@@ -2,6 +2,7 @@
 //! Value relationship evaluation/rendering is not part of navigation requests.
 #[cfg(test)]
 mod evaluate;
+#[cfg(test)]
 mod extract;
 mod index;
 mod model;
@@ -12,7 +13,21 @@ mod render;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 pub(crate) use extract::collect;
+
+/// Fast production path: navigation only persists the source freshness digest, never flow IR.
+#[cfg(not(test))]
+pub(crate) fn digest_only(language: &str, source: &[u8]) -> Option<FlowFile> {
+    if !supports(language) {
+        return None;
+    }
+    Some(FlowFile {
+        digest: crate::implementations::digest(source),
+        units: Vec::new(),
+        omissions: Vec::new(),
+    })
+}
 pub(crate) use index::FlowIndex;
 pub(crate) use index::IndexedFlowStore;
 pub(crate) use model::*;
@@ -38,6 +53,7 @@ pub(crate) const FUNCTIONS_PER_FILE: usize = 256;
 /// Statement lists nested in one summarized body, as each `else if` of a chain nests the next
 /// branch. Every level adds four levels to the stored index document, which must stay within
 /// the 128 levels its JSON decoder accepts.
+#[cfg(test)]
 pub(crate) const STATEMENT_DEPTH: usize = 24;
 #[cfg(test)]
 pub(crate) const NODES_PER_QUERY: usize = 4096;

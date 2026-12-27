@@ -39,6 +39,7 @@ pub(super) fn compute_with_resolver(
     output: &LiveOutput,
     byte_cap: usize,
     shared: Option<&super::SharedTrailerContext<'_, '_>>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
 ) -> Option<super::ComputedTrailer> {
     let byte_cap = byte_cap.min(TRAILER_BYTE_CAP);
     if !output.should_list_outside_callers || byte_cap < HEADER.len() + 64 {
@@ -66,6 +67,7 @@ pub(super) fn compute_with_resolver(
             ctx.snapshot,
             ctx.files,
             ctx.resolver,
+            prechecked,
         );
     }
     let root = crate::workspace::root_dir().ok()?;
@@ -87,6 +89,7 @@ pub(super) fn compute_with_resolver(
         &snapshot,
         &source_files,
         &resolver,
+        prechecked,
     )
 }
 
@@ -100,6 +103,7 @@ fn trailer_in_context<'a>(
     snapshot: &crate::index::PublishedIndexSnapshot,
     source_files: &'a [std::sync::Arc<crate::parser::ExtractedFile>],
     resolver: &crate::callers::resolution::SourceResolver<'a>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
 ) -> Option<super::ComputedTrailer> {
     let source_path = root.join(path);
     if !crate::callers::resolution::supports(path)
@@ -119,13 +123,16 @@ fn trailer_in_context<'a>(
         .and_then(|pos| source_files.get(pos))
         .or_else(|| source_files.iter().find(|file| file.file_path == path))
         .map(|file| &**file)?;
-    if super::diagnostics::unavailable_reason(
-        Some(file),
-        &source_path,
-        snapshot.flows().digest(path),
-    )
-    .is_some()
-    {
+    let is_unavailable = match prechecked {
+        Some(checked) => checked.reason.is_some(),
+        None => super::diagnostics::unavailable_reason(
+            Some(file),
+            &source_path,
+            snapshot.flows().digest(path),
+        )
+        .is_some(),
+    };
+    if is_unavailable {
         return None;
     }
     let navigation = file.navigation.as_ref()?;
@@ -464,6 +471,7 @@ mod tests {
             &snapshot,
             &source_files,
             &resolver,
+            None,
         )
         .expect("domain_flow should produce an outside_callees trailer");
         let text = computed.text;

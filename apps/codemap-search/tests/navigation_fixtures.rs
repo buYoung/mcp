@@ -907,7 +907,7 @@ const FIXTURES: &[NavigationFixture] = &[
         expected_tags: "expected.nested.tags.json",
         required_calls: &["map", "save"],
         required_receiver_calls: &[("map", "mapper"), ("save", "repo")],
-        required_imports: &["repo"],
+        required_imports: &["repo_module"],
         required_locals: &["mapper", "repo"],
     },
     NavigationFixture {
@@ -918,7 +918,7 @@ const FIXTURES: &[NavigationFixture] = &[
         expected_tags: "expected.controller.tags.json",
         required_calls: &["parse", "submit"],
         required_receiver_calls: &[("parse", "request"), ("submit", "service")],
-        required_imports: &["request"],
+        required_imports: &["request_module"],
         required_locals: &["service"],
     },
     NavigationFixture {
@@ -929,7 +929,7 @@ const FIXTURES: &[NavigationFixture] = &[
         expected_tags: "expected.policy.tags.json",
         required_calls: &["check"],
         required_receiver_calls: &[("check", "rule")],
-        required_imports: &["rule"],
+        required_imports: &["rule_module"],
         required_locals: &["rule"],
     },
     NavigationFixture {
@@ -944,7 +944,7 @@ const FIXTURES: &[NavigationFixture] = &[
             ("process", "processor"),
             ("ack", "queue"),
         ],
-        required_imports: &["job"],
+        required_imports: &["job_module"],
         required_locals: &["queue", "processor"],
     },
     NavigationFixture {

@@ -35,6 +35,7 @@ pub(super) fn compute_with_resolver(
     output: &LiveOutput,
     byte_cap: usize,
     shared: Option<&super::SharedTrailerContext<'_, '_>>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
 ) -> Option<super::ComputedTrailer> {
     let byte_cap = byte_cap.min(TRAILER_BYTE_CAP);
     // Room for the closing omission line is kept whenever a function line is added.
@@ -59,6 +60,7 @@ pub(super) fn compute_with_resolver(
             ctx.files,
             ctx.resolver,
             Some(ctx.rust_crates),
+            prechecked,
         );
     }
     let root = crate::workspace::root_dir().ok()?;
@@ -92,6 +94,7 @@ pub(super) fn compute_with_resolver(
         &source_files,
         &resolver,
         None,
+        prechecked,
     )
 }
 
@@ -107,6 +110,7 @@ fn trailer_in_context<'a>(
     source_files: &'a [std::sync::Arc<ExtractedFile>],
     resolver: &crate::callers::resolution::SourceResolver<'a>,
     shared_crates: Option<&std::cell::OnceCell<crate::callers::RustCrateGraph>>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
 ) -> Option<super::ComputedTrailer> {
     let source_path = root.join(path);
     // Files the index never parses for declarations have no callers to report.
@@ -130,9 +134,15 @@ fn trailer_in_context<'a>(
         .or_else(|| source_files.iter().find(|file| file.file_path == path))
         .map(|file| &**file);
     // Stale or unindexed files would attribute callers to the wrong lines.
-    if let Some(reason) =
-        super::diagnostics::unavailable_reason(indexed, &source_path, snapshot.flows().digest(path))
-    {
+    let unavailable = match prechecked {
+        Some(checked) => checked.reason.clone(),
+        None => super::diagnostics::unavailable_reason(
+            indexed,
+            &source_path,
+            snapshot.flows().digest(path),
+        ),
+    };
+    if let Some(reason) = unavailable {
         return Some(super::ComputedTrailer::fixed(unavailable_line(&reason)));
     }
     let file = indexed?;

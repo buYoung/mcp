@@ -72,6 +72,7 @@ pub(super) fn compute_with_resolver(
     output: &LiveOutput,
     byte_cap: usize,
     shared: Option<&super::SharedTrailerContext<'_, '_>>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
 ) -> Option<super::ComputedTrailer> {
     let byte_cap = byte_cap.min(TRAILER_BYTE_CAP);
     if !output.should_list_outside_callers || byte_cap < HEADER.len() + PARTIAL_LINE.len() + 64 {
@@ -96,6 +97,7 @@ pub(super) fn compute_with_resolver(
             ctx.files,
             ctx.resolver,
             Some(ctx.rust_crates),
+            prechecked,
         );
     }
     let root = crate::workspace::root_dir().ok()?;
@@ -105,7 +107,7 @@ pub(super) fn compute_with_resolver(
     let resolver = SourceResolver::with_lookup(&files, &root, snapshot.call_lookup())
         .with_implementations(snapshot.implementations());
     compute_with_context(
-        anchor, start, end, byte_cap, &root, &filter, &snapshot, &files, &resolver, None,
+        anchor, start, end, byte_cap, &root, &filter, &snapshot, &files, &resolver, None, prechecked,
     )
 }
 
@@ -121,6 +123,7 @@ fn compute_with_context<'a>(
     files: &'a [std::sync::Arc<ExtractedFile>],
     resolver: &SourceResolver<'a>,
     shared_crates: Option<&std::cell::OnceCell<RustCrateGraph>>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
 ) -> Option<super::ComputedTrailer> {
     let path = anchor.file_path.as_str();
     if filter.is_file_excluded(path) {
@@ -131,9 +134,17 @@ fn compute_with_context<'a>(
         .ok()?;
     let file = &files[position];
     // Stale or unindexed files would point at the wrong declarations.
-    if super::diagnostics::unavailable(Some(file), anchor, root, snapshot.flows().digest(path))
-        .is_some()
-    {
+    let is_unavailable = match prechecked {
+        Some(checked) => checked.reason.is_some(),
+        None => super::diagnostics::unavailable(
+            Some(file),
+            anchor,
+            root,
+            snapshot.flows().digest(path),
+        )
+        .is_some(),
+    };
+    if is_unavailable {
         return None;
     }
     let is_rust = path.ends_with(".rs");

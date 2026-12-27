@@ -8,5 +8,3 @@
 (assignment left: [(identifier) (instance_variable) (class_variable)]) @local.scope
 (method_parameters (_) @local.scope)
 
-(constant) @local.reference
-(scope_resolution) @local.reference

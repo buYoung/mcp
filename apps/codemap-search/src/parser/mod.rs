@@ -72,6 +72,7 @@ impl TreeSitterExtractor {
 
     /// Live source resolution uses declarations and navigation, but never implementation
     /// facts. Keep the same extraction rules without rebuilding those facts on each lookup.
+    #[allow(dead_code)]
     pub(crate) fn extract_for_resolution(
         &self,
         file_content: &str,
@@ -79,6 +80,25 @@ impl TreeSitterExtractor {
     ) -> Result<ExtractedFile, String> {
         self.extract_parts(file_content, file_path, false, false)
             .map(|(extracted, _)| extracted)
+    }
+
+    /// Single-parse live extraction for `SourceResolver`: returns the parsed `Tree` for
+    /// non-composite files so callers do not invoke tree-sitter a second time.
+    pub(crate) fn extract_for_resolution_with_tree(
+        &self,
+        file_content: &str,
+        file_path: &str,
+    ) -> Result<(ExtractedFile, Option<tree_sitter::Tree>), String> {
+        let path = Path::new(file_path);
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if is_composite_extension(ext) || matches!(ext, "sass" | "md" | "mdx") {
+            return self
+                .extract_parts(file_content, file_path, false, false)
+                .map(|(extracted, _)| (extracted, None));
+        }
+        let (extracted, _, tree) =
+            self.extract_language_parts_with_tree(file_content, file_path, ext, false, false)?;
+        Ok((extracted, tree))
     }
 }
 
@@ -2315,6 +2335,24 @@ impl TreeSitterExtractor {
         collect_auxiliary: bool,
         should_collect_implementations: bool,
     ) -> Result<(ExtractedFile, IndexAuxiliary), String> {
+        let (extracted, auxiliary, _) = self.extract_language_parts_with_tree(
+            file_content,
+            file_path,
+            grammar_ext,
+            collect_auxiliary,
+            should_collect_implementations,
+        )?;
+        Ok((extracted, auxiliary))
+    }
+
+    fn extract_language_parts_with_tree(
+        &self,
+        file_content: &str,
+        file_path: &str,
+        grammar_ext: &str,
+        collect_auxiliary: bool,
+        should_collect_implementations: bool,
+    ) -> Result<(ExtractedFile, IndexAuxiliary, Option<tree_sitter::Tree>), String> {
         let ext = grammar_ext;
 
         // Resolve the per-language spec from the registry. An unsupported extension yields an
@@ -2340,6 +2378,7 @@ impl TreeSitterExtractor {
                     navigation: None,
                 },
                 IndexAuxiliary::default(),
+                None,
             ));
         };
 
@@ -2751,8 +2790,20 @@ impl TreeSitterExtractor {
             );
         }
         if collect_auxiliary {
-            auxiliary.flow_file =
-                crate::flow::collect(spec.language_name(), &tree, source, &symbols, &navigation);
+            #[cfg(test)]
+            {
+                auxiliary.flow_file = crate::flow::collect(
+                    spec.language_name(),
+                    &tree,
+                    source,
+                    &symbols,
+                    &navigation,
+                );
+            }
+            #[cfg(not(test))]
+            {
+                auxiliary.flow_file = crate::flow::digest_only(spec.language_name(), source);
+            }
         }
         let docstrings = symbols.iter().filter_map(|s| s.docstring.clone()).collect();
         let navigation = if navigation_enabled || navigation.implementations.is_some() {
@@ -2772,6 +2823,7 @@ impl TreeSitterExtractor {
                 navigation,
             },
             auxiliary,
+            Some(tree),
         ))
     }
 

@@ -40,24 +40,6 @@
       "owner": "Repository"
     },
     {
-      "name": "query",
-      "kind": "property",
-      "range": {
-        "startLine": 6,
-        "startCol": 9,
-        "endLine": 6,
-        "endCol": 42
-      },
-      "docstring": null,
-      "flags": {
-        "hasTodo": false,
-        "hasFixme": false,
-        "isTest": false,
-        "isExported": false,
-        "isDeprecated": false
-      }
-    },
-    {
       "name": "legacyFetch",
       "kind": "fn",
       "range": {
@@ -207,7 +189,7 @@
                     "endCol": 6
                   },
                   "parameters": [],
-                  "returnType": "",
+                  "returnType": "String",
                   "qualifiers": "",
                   "isAbstract": false,
                   "isStatic": false,
@@ -228,7 +210,7 @@
                     "endCol": 6
                   },
                   "parameters": [],
-                  "returnType": "",
+                  "returnType": "String",
                   "qualifiers": "",
                   "isAbstract": false,
                   "isStatic": false,
@@ -249,7 +231,7 @@
                     "endCol": 6
                   },
                   "parameters": [],
-                  "returnType": "",
+                  "returnType": "Int",
                   "qualifiers": "",
                   "isAbstract": false,
                   "isStatic": false,

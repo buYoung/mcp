@@ -79,18 +79,22 @@ impl<'a> SourceLoader<'_, 'a> {
             let mut bytes = text.into_bytes();
             let masked = self.test_filter.mask_source(file, &mut bytes);
             let text = String::from_utf8(bytes).ok()?;
-            let extracted = match self.indexed_extraction(file, &digest) {
+            let (extracted, reused_tree) = match self.indexed_extraction(file, &digest) {
                 Some(mut extracted) => {
                     if masked {
                         self.test_filter.filter_extracted(file, &mut extracted);
                     }
-                    extracted
+                    (extracted, None)
                 }
                 None => crate::parser::TreeSitterExtractor::new()
-                    .extract_for_resolution(&text, file)
+                    .extract_for_resolution_with_tree(&text, file)
                     .ok()?,
             };
-            SourceSyntax::parse(file, text.as_bytes()).map(|syntax| Source {
+            let syntax = match reused_tree {
+                Some(tree) => SourceSyntax::from_tree(tree),
+                None => SourceSyntax::parse(file, text.as_bytes())?,
+            };
+            Some(Source {
                 text,
                 syntax,
                 extracted,

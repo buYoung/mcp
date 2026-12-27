@@ -12,6 +12,13 @@ pub(super) struct SourceSyntax {
 }
 
 impl SourceSyntax {
+    pub(super) fn from_tree(tree: Tree) -> Self {
+        Self {
+            tree,
+            embedded: None,
+        }
+    }
+
     pub(super) fn parse(file_path: &str, source: &[u8]) -> Option<Self> {
         let path = Path::new(file_path);
         let spec = crate::lang::spec_for_path(path)?;
