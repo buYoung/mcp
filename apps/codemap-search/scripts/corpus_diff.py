@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from replay_diff import TRAILER_HEADERS, ReplayClient, apfs_clone, parse_trailers, percentile
@@ -19,8 +20,9 @@ DECL_RE = re.compile(r"^\s*-\s+(.+?)\s+\[([^\]]+)\]\s+—\s+L(\d+)-(\d+)$", re.M
 
 def sample_files(repo: Path, extensions: list[str], count: int) -> list[str]:
     exts = {e if e.startswith(".") else f".{e}" for e in extensions}
+    git_bin = "/Library/Developer/CommandLineTools/usr/bin/git" if Path("/Library/Developer/CommandLineTools/usr/bin/git").exists() else "git"
     proc = subprocess.run(
-        ["git", "-C", str(repo), "ls-files"],
+        [git_bin, "-C", str(repo), "ls-files"],
         capture_output=True,
         text=True,
     )
@@ -68,25 +70,48 @@ def count_relation_lines(text: str) -> dict[str, int]:
             if "implementation candidate:" in s:
                 counts["implementations"] += 1
             continue
+        if (
+            s.startswith("### ")
+            or s.startswith("## ")
+            or s.startswith("#### ")
+            or s.startswith("- _")
+            or s.startswith("- Symbol:")
+            or s.startswith("- Event")
+            or s.startswith("- conditions:")
+            or DECL_RE.match(line)
+        ):
+            section = ""
+            continue
         if s.startswith("- "):
             if "(unresolved)" in s:
                 counts["unresolved_callees"] += 1
             elif section == "callers":
                 if "unconfirmed" in s:
                     counts["unconfirmed_callers"] += 1
-                elif not s.startswith("- _"):
+                elif not s.startswith("- _") and "(" in s and ":" in s:
                     counts["confirmed_callers"] += 1
             elif section == "callees":
-                if not s.startswith("- _"):
+                if not s.startswith("- _") and " — " in s:
                     counts["resolved_callees"] += 1
     return counts
 
 
 def probe_binary(binary: Path, workspace: Path, files: list[str], reindex: bool) -> dict:
+    index_s = 0.0
     if reindex:
         codemap_dir = workspace / ".codemap"
         if codemap_dir.exists():
             shutil.rmtree(codemap_dir)
+        t0 = time.monotonic()
+        subprocess.run(
+            [str(binary), "index"],
+            cwd=str(workspace),
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=600,
+        )
+        index_s = round(time.monotonic() - t0, 3)
     client = ReplayClient(binary, workspace, timeout=180.0)
     per_file = {}
     latencies = []
@@ -109,6 +134,7 @@ def probe_binary(binary: Path, workspace: Path, files: list[str], reindex: bool)
     finally:
         client.close()
     return {
+        "index_seconds": index_s,
         "ready_seconds": ready_s,
         "cpu_user_s": client.cpu_user_s,
         "cpu_sys_s": client.cpu_sys_s,

@@ -98,9 +98,10 @@ def wait_codemap_ready(binary: Path, source_dir: Path, timeout: float = 180.0) -
         tool_names = [t["name"] for t in tools_resp.get("result", {}).get("tools", [])]
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            r = rpc("tools/call", {"name": "initial_instructions", "arguments": {}})
+            r = rpc("tools/call", {"name": "search", "arguments": {"query": "codemap_ready_probe_xyz"}})
             txt = "\n".join(c.get("text", "") for c in r.get("result", {}).get("content", []) if c.get("type") == "text")
-            if "warming up" not in txt.lower():
+            low = txt.lower()
+            if "warming up" not in low and "still indexing" not in low:
                 return instructions, tool_names
             time.sleep(0.4)
         raise TimeoutError("codemap-search did not finish warm-up")
@@ -310,7 +311,17 @@ def grade_answer(
         )
         units = support.units(masked)
         citations = route_grading.citation_index(masked)
-        sources = route_grading.citation_sources(citations, baseline_source, None)
+        custom_files = {}
+        for c in citations:
+            rel = c["path"]
+            fp = baseline_source / rel
+            if rel not in custom_files and fp.is_file():
+                try:
+                    if fp.resolve().is_relative_to(baseline_source.resolve()):
+                        custom_files[rel] = {"sha256": hashlib.sha256(fp.read_bytes()).hexdigest()}
+                except OSError:
+                    pass
+        sources = route_grading.citation_sources(citations, baseline_source, {"files": custom_files})
         record = {
             "run_id": answer_id,
             "question_id": question["id"],

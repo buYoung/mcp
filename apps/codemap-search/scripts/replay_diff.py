@@ -211,8 +211,8 @@ class ReplayClient:
     def wait_ready(self, timeout: float = 180.0) -> float:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            text, _, err, _ = self.call_tool("initial_instructions", {})
-            if not err and "warming up" not in text.lower():
+            text, _, err, _ = self.call_tool("search", {"query": "main", "caller_context": False})
+            if not err and "warming up" not in text.lower() and "still indexing" not in text.lower():
                 return round(time.monotonic() - self.started, 3)
             time.sleep(0.3)
         raise TimeoutError("codemap-search did not finish warm-up in time")
