@@ -149,7 +149,7 @@ fn compute_with_context<'a>(
     } else {
         None
     };
-    let (rows, is_partial) = compute_rows_in_root(
+    let (rows, is_partial, skipped_declarations) = compute_rows_in_root(
         root,
         files,
         resolver,
@@ -159,9 +159,9 @@ fn compute_with_context<'a>(
         start,
         end,
     )?;
-    let text = render_rows(&rows, is_partial, byte_cap)?;
+    let text = render_rows(&rows, is_partial, skipped_declarations, byte_cap)?;
     Some(super::ComputedTrailer::resizable(text, move |cap| {
-        render_rows(&rows, is_partial, cap)
+        render_rows(&rows, is_partial, skipped_declarations, cap)
     }))
 }
 
@@ -178,7 +178,7 @@ fn trailer_in_root<'a>(
     end: usize,
     byte_cap: usize,
 ) -> Option<String> {
-    let (rows, is_partial) = compute_rows_in_root(
+    let (rows, is_partial, skipped_declarations) = compute_rows_in_root(
         root,
         files,
         resolver,
@@ -188,7 +188,7 @@ fn trailer_in_root<'a>(
         start,
         end,
     )?;
-    render_rows(&rows, is_partial, byte_cap)
+    render_rows(&rows, is_partial, skipped_declarations, byte_cap)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -201,14 +201,14 @@ fn compute_rows_in_root<'a>(
     position: usize,
     start: usize,
     end: usize,
-) -> Option<(Vec<String>, bool)> {
+) -> Option<(Vec<String>, bool, usize)> {
     let file = &files[position];
     let path = file.file_path.as_str();
     let target_language = crate::lang::spec_for_path(Path::new(path))
         .map(|spec| spec.language_name())
         .unwrap_or_default();
     let target_family = import_family(target_language);
-    let mut declarations = window_declarations(file, start, end, filter);
+    let (mut declarations, skipped_declarations) = window_declarations(file, start, end, filter);
     // The file itself is what a default or whole-file import binds; its first line stands for it.
     if start <= 1 {
         declarations.push(Declaration {
@@ -357,7 +357,7 @@ fn compute_rows_in_root<'a>(
     candidates.retain(|(index, ..)| !filter.is_file_excluded(&files[*index].file_path));
     let peers = resolver.package_peers(file);
     if candidates.is_empty() && peers.is_empty() {
-        return is_partial.then(|| (Vec::new(), true));
+        return is_partial.then(|| (Vec::new(), true, skipped_declarations));
     }
     // Imports naming a declaration resolve first, with production crates ahead of `examples/`.
     candidates.sort_by_key(|(index, _, _, is_unnamed)| {
@@ -413,7 +413,7 @@ fn compute_rows_in_root<'a>(
         .collect::<Vec<_>>();
     is_partial |= uses.is_past_deadline;
     let rows = format_declaration_rows(files, file, &declarations, &shown);
-    Some((rows, is_partial))
+    Some((rows, is_partial, skipped_declarations))
 }
 
 /// Exported top-level values overlapping lines `start..=end`, each name once: importers reach
@@ -425,12 +425,13 @@ fn window_declarations<'a>(
     start: usize,
     end: usize,
     filter: &crate::callers::test_code::TestCodeFilter,
-) -> Vec<Declaration<'a>> {
+) -> (Vec<Declaration<'a>>, usize) {
     let spec = crate::lang::spec_for_path(Path::new(&file.file_path));
     let language = spec.map(|spec| spec.language_name()).unwrap_or_default();
     let lists_functions = language == "asm" || spec.is_some_and(|spec| !spec.caller_scan_enabled());
     let mut names = HashSet::new();
-    file.symbols
+    let matching: Vec<_> = file
+        .symbols
         .iter()
         .filter(|symbol| {
             (lists_functions || !callable(symbol))
@@ -443,12 +444,17 @@ fn window_declarations<'a>(
                 && !filter.is_excluded(&file.file_path, &symbol.range)
         })
         .filter(|symbol| names.insert(symbol.name.as_str()))
+        .collect();
+    let skipped = matching.len().saturating_sub(DECLARATION_LIMIT);
+    let declarations = matching
+        .into_iter()
         .take(DECLARATION_LIMIT)
         .map(|symbol| Declaration {
             symbol: Some(symbol),
             importers: Vec::new(),
         })
-        .collect()
+        .collect();
+    (declarations, skipped)
 }
 
 /// Whether other files can import `symbol` by its name: an exported, plainly named
@@ -828,9 +834,18 @@ fn format_declaration_rows(
         .collect()
 }
 
-fn render_rows(rows: &[String], is_partial: bool, byte_cap: usize) -> Option<String> {
-    let reserve =
-        omission_line(DECLARATION_LIMIT).len() + if is_partial { PARTIAL_LINE.len() } else { 0 };
+fn render_rows(
+    rows: &[String],
+    is_partial: bool,
+    skipped_declarations: usize,
+    byte_cap: usize,
+) -> Option<String> {
+    let unchecked_note = (skipped_declarations > 0).then(|| {
+        format!("\n- {skipped_declarations} more declaration(s) in window not checked (narrow read range)")
+    });
+    let reserve = omission_line(DECLARATION_LIMIT).len()
+        + if is_partial { PARTIAL_LINE.len() } else { 0 }
+        + unchecked_note.as_ref().map_or(0, String::len);
     let mut text = String::from(HEADER);
     let mut omitted = 0;
     for line in rows {
@@ -846,6 +861,11 @@ fn render_rows(rows: &[String], is_partial: bool, byte_cap: usize) -> Option<Str
     }
     if omitted > 0 {
         text.push_str(&omission_line(omitted));
+    }
+    if let Some(note) = unchecked_note {
+        if text.len() + note.len() <= byte_cap {
+            text.push_str(&note);
+        }
     }
     if is_partial {
         text.push_str(PARTIAL_LINE);
@@ -1179,10 +1199,10 @@ mod tests {
         let shown = [(Vec::new(), 0)];
         let rows = format_declaration_rows(&[], &file, &declarations, &shown);
         assert_eq!(
-            render_rows(&rows, true, TRAILER_BYTE_CAP).as_deref(),
+            render_rows(&rows, true, 0, TRAILER_BYTE_CAP).as_deref(),
             Some(TIME_LIMIT_LINE)
         );
-        assert_eq!(render_rows(&rows, false, TRAILER_BYTE_CAP), None);
+        assert_eq!(render_rows(&rows, false, 0, TRAILER_BYTE_CAP), None);
     }
 
     #[test]

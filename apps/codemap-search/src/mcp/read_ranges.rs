@@ -36,6 +36,27 @@ fn session_truncation_note(first_index: usize, ranges: &[Value]) -> String {
     )
 }
 
+fn emitted_trailer_bytes(body: &str) -> usize {
+    const HEADERS: [&str; 5] = [
+        crate::tools::live_symbols::OUTSIDE_CALLERS_HEADER,
+        crate::tools::live_symbols::OUTSIDE_CALLEES_HEADER,
+        crate::tools::live_symbols::IMPLEMENTATIONS_HEADER,
+        crate::tools::live_symbols::SHARED_KEYS_HEADER,
+        crate::tools::live_symbols::IMPORTERS_HEADER,
+    ];
+    HEADERS
+        .iter()
+        .filter_map(|header| {
+            body.find(&format!("\n{header}\n"))
+                .or_else(|| body.find(&format!("\n{header}")).filter(|&pos| {
+                    let after = pos + 1 + header.len();
+                    after == body.len() || body.as_bytes()[after] == b'\n'
+                }))
+        })
+        .min()
+        .map_or(0, |start| body.len().saturating_sub(start))
+}
+
 impl McpServer {
     async fn read_range_item(
         &mut self,
@@ -44,8 +65,11 @@ impl McpServer {
         config: &crate::config::ResolvedConfig,
         deadline: Option<tokio::time::Instant>,
         item_cap: Option<usize>,
+        trailer_cap: Option<usize>,
     ) -> (Value, Vec<crate::analyze::FileObservation>) {
         let _scope = item_cap.map(|c| crate::config::pin_session_delivery_cap(Some(c)));
+        let _trailer_scope = trailer_cap
+            .map(|c| crate::tools::live_symbols::pin_trailer_budget_override(Some(c)));
         let mut source_files = Vec::new();
         let response = match read::range_arguments(arguments, range) {
             Ok(item_arguments) => {
@@ -124,6 +148,12 @@ impl McpServer {
         }
         let _ = self.engine.activate();
         let mut text = String::new();
+        // Bound total trailer bytes across multi-range reads so batch reads of 5-20 windows
+        // cannot multiply the 4.6 KiB per-window trailer ceiling by N.
+        let mut remaining_batch_trailer_budget: Option<usize> =
+            (!is_session_capped && ranges.len() > 1)
+                .then(|| (4_608 + 1_536 * (ranges.len() - 1)).min(10_240));
+        let per_item_trailer_ceiling = if ranges.len() <= 3 { 3_072 } else { 2_560 };
         for (index, range) in ranges.iter().enumerate() {
             let checkpoint = self.source_history.pending_checkpoint();
             let heading = read::range_heading(index + 1, range);
@@ -133,6 +163,8 @@ impl McpServer {
             let remaining_room = cap.saturating_sub(
                 text.len() + separator.len() + heading.len() + remaining_reserve + 64,
             );
+            let item_trailer_cap =
+                remaining_batch_trailer_budget.map(|rem| rem.min(per_item_trailer_ceiling));
             // For connection-capped clients, tighten range[0]'s per-item budget by its own
             // heading + deferral note reserve so range[0] auto-clips cleanly instead of
             // returning an empty batch. Later ranges first attempt full delivery; if a later
@@ -140,7 +172,14 @@ impl McpServer {
             // rather than leaving half the 10 KiB response empty.
             let initial_cap = (is_session_capped && index == 0).then(|| remaining_room.max(1_024));
             let (mut response, mut source_files) = self
-                .read_range_item(arguments, range, &config, deadline, initial_cap)
+                .read_range_item(
+                    arguments,
+                    range,
+                    &config,
+                    deadline,
+                    initial_cap,
+                    item_trailer_cap,
+                )
                 .await;
             let body_len = response["content"][0]["text"].as_str().map_or(0, str::len);
             let next_len = text.len() + separator.len() + heading.len() + body_len;
@@ -149,7 +188,14 @@ impl McpServer {
                 if is_session_capped && index > 0 && remaining_room >= 2_400 {
                     let retry_checkpoint = self.source_history.pending_checkpoint();
                     let (clipped_response, clipped_files) = self
-                        .read_range_item(arguments, range, &config, deadline, Some(remaining_room))
+                        .read_range_item(
+                            arguments,
+                            range,
+                            &config,
+                            deadline,
+                            Some(remaining_room),
+                            item_trailer_cap,
+                        )
                         .await;
                     let clipped_body = clipped_response["content"][0]["text"]
                         .as_str()
@@ -182,6 +228,9 @@ impl McpServer {
                 break;
             }
             let body = response["content"][0]["text"].as_str().unwrap_or("");
+            if let Some(rem) = remaining_batch_trailer_budget.as_mut() {
+                *rem = rem.saturating_sub(emitted_trailer_bytes(body));
+            }
             text.push_str(separator);
             text.push_str(&heading);
             text.push_str(body);

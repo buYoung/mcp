@@ -1099,34 +1099,15 @@ fn render_symbol_annotation(
             .unwrap_or_else(|| discover_callees(sym, file_path, index, root))
     };
     if !callees.is_empty() {
-        let unresolved = callees.iter().filter(|callee| callee.is_unresolved).count();
-        if unresolved > 0 {
-            suffix.push_str(&format!("  - _{unresolved} callee(s) unresolved in indexed source; no definition attributed._\n"));
-            if should_list_unresolved {
-                for callee in callees
-                    .iter()
-                    .filter(|callee| callee.is_unresolved)
-                    .take(cfg.callee_list_cap)
-                {
-                    suffix.push_str(&format!("    - {} (unresolved)\n", callee.name));
-                }
-                if unresolved > cfg.callee_list_cap {
-                    suffix.push_str(&format!(
-                        "    - _… {} more unresolved calls not shown._\n",
-                        unresolved - cfg.callee_list_cap
-                    ));
-                }
-            }
-        }
-        let callees: Vec<_> = callees
+        let resolved: Vec<_> = callees
             .iter()
             .filter(|callee| !callee.is_unresolved)
             .collect();
-        let shown = callees.len().min(cfg.callee_list_cap);
+        let shown = resolved.len().min(cfg.callee_list_cap);
         let mut rendered_lines = String::new();
         let mut ambiguous_suppressed = 0usize;
         let mut has_precise = false;
-        for callee in callees.iter().take(shown) {
+        for callee in resolved.iter().take(shown) {
             let def_count = index.function_definition_count(&callee.name);
             if !callee.is_precise
                 && callee.display == callee.name
@@ -1142,10 +1123,10 @@ fn render_symbol_annotation(
                 }
             }
         }
-        // Only emit the block header when at least one actionable callee or a suppressed-count
-        // note will follow it, so a symbol whose callees are all ambiguous doesn't print a bare
-        // header. The header still summarizes what was found.
-        if !rendered_lines.is_empty() || ambiguous_suppressed > 0 || callees.len() > shown {
+        // Emit resolved workspace callees BEFORE unresolved external/stdlib calls so
+        // downstream truncation (`bounded_detail` / annotation byte budgets) never evicts
+        // resolved workspace edges in favor of unresolved noise.
+        if !rendered_lines.is_empty() || ambiguous_suppressed > 0 || resolved.len() > shown {
             if has_precise {
                 suffix.push_str("  - _calls (depth 1, tree-sitter precise where marked; fallback approximate):_\n");
             } else if super::resolution::supports(file_path) {
@@ -1159,11 +1140,32 @@ fn render_symbol_annotation(
                     "    - _… {ambiguous_suppressed} ambiguous callee(s) suppressed (multiple defs — use grep to enumerate)._\n"
                 ));
             }
-            if callees.len() > shown {
+            if resolved.len() > shown {
                 suffix.push_str(&format!(
                     "    - _… {} more not shown._\n",
-                    callees.len() - shown
+                    resolved.len() - shown
                 ));
+            }
+        }
+        let unresolved = callees.iter().filter(|callee| callee.is_unresolved).count();
+        if unresolved > 0 {
+            const UNRESOLVED_LIST_MAX: usize = 12;
+            let unresolved_cap = cfg.callee_list_cap.min(UNRESOLVED_LIST_MAX);
+            suffix.push_str(&format!("  - _{unresolved} callee(s) unresolved in indexed source; no definition attributed._\n"));
+            if should_list_unresolved {
+                for callee in callees
+                    .iter()
+                    .filter(|callee| callee.is_unresolved)
+                    .take(unresolved_cap)
+                {
+                    suffix.push_str(&format!("    - {} (unresolved)\n", callee.name));
+                }
+                if unresolved > unresolved_cap {
+                    suffix.push_str(&format!(
+                        "    - _… {} more unresolved calls not shown._\n",
+                        unresolved - unresolved_cap
+                    ));
+                }
             }
         }
     }

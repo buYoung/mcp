@@ -29,9 +29,12 @@ fn is_trailer_footer_row(line: &str) -> bool {
         && (line.contains(" more function(s) ")
             || line.contains(" more declaration(s) ")
             || line.contains(" more key(s) ")
+            || line.contains(" more shared key(s) ")
             || line.contains(" more symbol(s) ")
             || line.contains(" more implementation(s) ")
+            || line.contains(" in window not checked")
             || line.starts_with("- caller lookup stopped")
+            || line.starts_with("- callee lookup stopped")
             || line.starts_with("- import lookup stopped"))
 }
 static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^## [0-9]+\. (.+)$").unwrap());

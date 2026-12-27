@@ -136,7 +136,7 @@ fn trailer_in_context<'a>(
         return Some(super::ComputedTrailer::fixed(unavailable_line(&reason)));
     }
     let file = indexed?;
-    let functions: Vec<_> = file
+    let matching_functions: Vec<_> = file
         .symbols
         .iter()
         .filter(|symbol| {
@@ -145,6 +145,10 @@ fn trailer_in_context<'a>(
                 && start <= symbol.range.end_line_inclusive()
                 && !filter.is_excluded(path, &symbol.range)
         })
+        .collect();
+    let skipped_functions = matching_functions.len().saturating_sub(FUNCTION_LOOKUP_LIMIT);
+    let functions: Vec<_> = matching_functions
+        .into_iter()
         .take(FUNCTION_LOOKUP_LIMIT)
         .collect();
     if functions.is_empty() {
@@ -203,9 +207,9 @@ fn trailer_in_context<'a>(
     )?;
     let rows = format_target_rows(path, (start, end), &targets, &annotations);
     let is_partial = annotations.is_partial();
-    let text = render_rows(&rows, is_partial, byte_cap)?;
+    let text = render_rows(&rows, is_partial, skipped_functions, byte_cap)?;
     Some(super::ComputedTrailer::resizable(text, move |cap| {
-        render_rows(&rows, is_partial, cap)
+        render_rows(&rows, is_partial, skipped_functions, cap)
     }))
 }
 
@@ -277,7 +281,7 @@ fn trailer_text(
     byte_cap: usize,
 ) -> Option<String> {
     let rows = format_target_rows(path, window, functions, annotations);
-    render_rows(&rows, annotations.is_partial(), byte_cap)
+    render_rows(&rows, annotations.is_partial(), 0, byte_cap)
 }
 
 /// Per-function formatted caller lines for `functions` overlapping `(start, end)`.
@@ -389,9 +393,20 @@ fn format_target_rows(
     rows
 }
 
-fn render_rows(rows: &[String], is_partial: bool, byte_cap: usize) -> Option<String> {
+fn unchecked_functions_line(count: usize) -> String {
+    format!("\n- {count} more function(s) in window not checked (narrow read range)")
+}
+
+fn render_rows(
+    rows: &[String],
+    is_partial: bool,
+    skipped_functions: usize,
+    byte_cap: usize,
+) -> Option<String> {
+    let unchecked_note = (skipped_functions > 0).then(|| unchecked_functions_line(skipped_functions));
     let reserve = omission_line(FUNCTION_LOOKUP_LIMIT).len()
-        + if is_partial { PARTIAL_LINE.len() } else { 0 };
+        + if is_partial { PARTIAL_LINE.len() } else { 0 }
+        + unchecked_note.as_ref().map_or(0, String::len);
     let mut text = String::from(HEADER);
     let mut omitted_functions = 0;
     for line in rows {
@@ -407,6 +422,11 @@ fn render_rows(rows: &[String], is_partial: bool, byte_cap: usize) -> Option<Str
     }
     if omitted_functions > 0 {
         text.push_str(&omission_line(omitted_functions));
+    }
+    if let Some(note) = unchecked_note {
+        if text.len() + note.len() <= byte_cap {
+            text.push_str(&note);
+        }
     }
     if is_partial {
         text.push_str(PARTIAL_LINE);
