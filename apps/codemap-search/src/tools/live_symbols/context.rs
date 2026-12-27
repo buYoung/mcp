@@ -97,8 +97,20 @@ pub(super) fn build(
             }
         }
     }
-    let annotations =
-        render::annotate(&outlines, &source_files, cap / 2, options, &root, &resolver);
+    let rust_crates = outlines
+        .iter()
+        .any(|outline| outline.file.file_path.ends_with(".rs"))
+        .then(|| crate::callers::RustCrateGraph::build(&root, &source_files));
+    let annotations = render::annotate(
+        &outlines,
+        &source_files,
+        cap / 2,
+        options,
+        &root,
+        &resolver,
+        Some(snapshot.call_lookup()),
+        rust_crates.as_ref(),
+    );
     let mut remaining = cap;
     let mut shown_routes = crate::events::ShownRoutes::default();
     let mut hints = super::ReadHints::new(output, options);

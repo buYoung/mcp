@@ -136,11 +136,12 @@ fn trailer_in_context<'a>(
         return Some(super::ComputedTrailer::fixed(unavailable_line(&reason)));
     }
     let file = indexed?;
+    let is_python = path.ends_with(".py");
     let matching_functions: Vec<_> = file
         .symbols
         .iter()
         .filter(|symbol| {
-            callable(symbol)
+            (callable(symbol) || (is_python && symbol.kind == "class"))
                 && symbol.range.start_line <= end
                 && start <= symbol.range.end_line_inclusive()
                 && !filter.is_excluded(path, &symbol.range)

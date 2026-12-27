@@ -298,7 +298,7 @@ impl<'a> SourceResolver<'a> {
                     .symbols
                     .iter()
                     .filter(|symbol| {
-                        symbol.kind == "fn"
+                        (symbol.kind == "fn" || (language == "python" && symbol.kind == "class"))
                             && symbol.name == name
                             && match &table {
                                 None => {

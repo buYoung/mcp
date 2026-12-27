@@ -7,6 +7,8 @@
 ;; function_declarator. Same `@symbol.cfn` arm handles the name extraction.
 (declaration
   declarator: (function_declarator)) @symbol.cfn
+(declaration
+  declarator: (pointer_declarator declarator: (function_declarator))) @symbol.cfn
 
 ;; Structs, unions, enums with a name (skip anonymous: no `name` field).
 (struct_specifier

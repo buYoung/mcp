@@ -25,6 +25,12 @@
 (declaration
   declarator: (reference_declarator (function_declarator))) @symbol.cfn
 
+(field_declaration
+  declarator: (pointer_declarator declarator: (function_declarator))) @symbol.cfn
+
+(declaration
+  declarator: (pointer_declarator declarator: (function_declarator))) @symbol.cfn
+
 ;; Class specifier with a simple type_identifier name (skip template specializations).
 (class_specifier
   name: (type_identifier) @symbol.name) @symbol.class

@@ -1503,6 +1503,10 @@ pub(crate) fn annotate_results_with_state(
         Some(index) => resolver.with_implementations(index),
         None => resolver,
     };
+    let rust_crates = requests
+        .iter()
+        .any(|req| !req.is_fallback && req.file_path.ends_with(".rs"))
+        .then(|| super::RustCrateGraph::build(root, snapshot));
     annotate_with_presentation(
         requests,
         snapshot,
@@ -1516,11 +1520,13 @@ pub(crate) fn annotate_results_with_state(
             should_skip_ambiguous_names: false,
             resolver: &resolver,
             call_lookup,
+            rust_crates: rust_crates.as_ref(),
             limits: None,
         },
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn annotate_live_results(
     requests: &[AnnotationRequest<'_>],
     snapshot: &[std::sync::Arc<ExtractedFile>],
@@ -1529,6 +1535,8 @@ pub(crate) fn annotate_live_results(
     root: &Path,
     should_list_unresolved: bool,
     resolver: &super::resolution::SourceResolver<'_>,
+    call_lookup: Option<&super::CallLookup>,
+    rust_crates: Option<&super::RustCrateGraph>,
 ) -> Option<DetailAnnotations> {
     annotate_with_presentation(
         requests,
@@ -1542,7 +1550,8 @@ pub(crate) fn annotate_live_results(
             should_discover_callees: true,
             should_skip_ambiguous_names: false,
             resolver,
-            call_lookup: None,
+            call_lookup,
+            rust_crates,
             limits: None,
         },
     )
@@ -1588,6 +1597,7 @@ pub(crate) fn annotate_live_callers(
             should_skip_ambiguous_names: true,
             resolver,
             call_lookup: None,
+            rust_crates: None,
             limits: Some(limits),
         },
     )
@@ -1604,6 +1614,8 @@ struct AnnotationPresentation<'a, 'source> {
     /// The snapshot's files by recorded call and import names, which narrow the files whose
     /// recorded calls are resolved to the ones that can hold a caller. `limits` brings its own.
     call_lookup: Option<&'a super::CallLookup>,
+    /// Optional workspace Cargo crate graph when `limits` is absent.
+    rust_crates: Option<&'a super::RustCrateGraph>,
     /// Caller-only shortcuts and deadline; search annotations take none.
     limits: Option<LiveCallerLimits<'a>>,
 }
@@ -1623,6 +1635,7 @@ fn annotate_with_presentation(
         should_skip_ambiguous_names,
         resolver,
         call_lookup,
+        rust_crates: presentation_rust_crates,
         limits,
     } = presentation;
     let should_trace_navigation_metrics = tracing::enabled!(tracing::Level::DEBUG);
@@ -1677,7 +1690,10 @@ fn annotate_with_presentation(
                 || lookup_compatible_candidates(&sym.name, file_path, false, &index).len()
                     < cfg.caller_omit_def_threshold)
     };
-    let rust_crates = limits.as_ref().and_then(|limits| limits.rust_crates);
+    let rust_crates = limits
+        .as_ref()
+        .and_then(|limits| limits.rust_crates)
+        .or(presentation_rust_crates);
     let should_read_decorators = limits.is_none();
     let work_items: Vec<(&str, &ExtractedSymbol)> = requests
         .iter()

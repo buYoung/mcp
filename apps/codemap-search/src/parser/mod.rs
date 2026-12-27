@@ -997,9 +997,29 @@ fn push_named_imports(
     source: Option<String>,
     range: &CodeRange,
 ) {
-    for part in named_clause.split(',') {
-        let trimmed = part.trim();
+    let cleaned_lines: String = named_clause
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or(line))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let stripped = cleaned_lines
+        .trim()
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .trim();
+    for part in stripped.split(',') {
+        let trimmed = part.trim().trim_matches(['(', ')']).trim();
         if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "*" {
+            entries.push(ImportEntry {
+                local_name: "*".to_string(),
+                imported_name: None,
+                source: source.clone(),
+                kind: ImportKind::Glob,
+                range: range.clone(),
+            });
             continue;
         }
         let mut pieces = trimmed.split_whitespace().peekable();
@@ -1159,6 +1179,22 @@ fn import_entries_from_text(text: &str, range: CodeRange) -> Vec<ImportEntry> {
             }
             return entries;
         }
+        if source.is_none() && !clause.contains('{') && clause.contains(',') {
+            for item in clause.split(',') {
+                let item = item.trim();
+                if item.is_empty() {
+                    continue;
+                }
+                let (path, alias) = item
+                    .split_once(" as ")
+                    .map(|(path, alias)| (path, Some(alias)))
+                    .unwrap_or((item, None));
+                if let Some(entry) = dotted_import_entry(path, alias, range.clone()) {
+                    entries.push(entry);
+                }
+            }
+            return entries;
+        }
         if source.is_none() && (clause.contains('.') || clause.contains(" as ")) {
             let (path, alias) = clause
                 .split_once(" as ")
@@ -1212,7 +1248,10 @@ fn import_entries_from_text(text: &str, range: CodeRange) -> Vec<ImportEntry> {
     }
 
     if let Some(rest) = trimmed.strip_prefix("from ") {
-        let (module, names) = rest.split_once(" import ").unwrap_or((rest, ""));
+        let (module, names) = rest
+            .split_once(" import ")
+            .or_else(|| rest.split_once(" import(").map(|(m, n)| (m, n)))
+            .unwrap_or((rest, ""));
         let source = Some(module.trim().to_string());
         push_named_imports(&mut entries, names, source, &range);
         return entries;

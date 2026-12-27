@@ -893,7 +893,19 @@ impl<'a> SourceResolver<'a> {
                 .manifest(&manifest)
                 .and_then(|value| value.get("lib")?.get("path")?.as_str().map(str::to_string))
             {
-                return Some(directory.join(path));
+                let candidate = directory.join(path);
+                if self.file(&candidate).is_some() {
+                    let lib_dir = candidate.parent().unwrap_or(directory);
+                    if !source_path.starts_with(lib_dir)
+                        || source_path.starts_with(directory.join("src/bin"))
+                        || source_path.starts_with(directory.join("tests"))
+                        || source_path.starts_with(directory.join("examples"))
+                        || source_path.starts_with(directory.join("benches"))
+                    {
+                        return Some(source_path);
+                    }
+                    return Some(candidate);
+                }
             }
             for name in ["src/lib.rs", "src/main.rs"] {
                 let candidate = directory.join(name);
@@ -2253,8 +2265,14 @@ impl<'a> SourceResolver<'a> {
                 } else {
                     owner.to_string()
                 };
-                let owner = self.lookup(file, &call.range, &owner, "type", 0)?;
-                return self.method(owner, name, true);
+                if let Some(owner) = self.lookup(file, &call.range, &owner, "type", 0) {
+                    if let Some(target) = self.method(owner, name, true) {
+                        return Some(target);
+                    }
+                }
+            }
+            if file.file_path.ends_with(".rs") {
+                return self.dispatched_call(file, call);
             }
             return None;
         }
