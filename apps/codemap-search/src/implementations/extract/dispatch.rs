@@ -52,7 +52,12 @@ fn self_field<'a>(receiver: &'a str, language: &str) -> Option<&'a str> {
         "rust" | "go" => None,
         _ => receiver.strip_prefix("this."),
     }?;
-    (!field.is_empty() && field.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(field)
+    let allow_script_field = matches!(language, "typescript" | "javascript");
+    (!field.is_empty()
+        && field.chars().all(|c| {
+            c.is_alphanumeric() || c == '_' || (allow_script_field && matches!(c, '$' | '#'))
+        }))
+    .then_some(field)
 }
 
 /// The receiver without the marks that test or assert that it is not null: `tool?` and
@@ -317,8 +322,13 @@ fn chained_receiver(
                 } else {
                     let (root_base, field_part) = split_last_member(base, language);
                     let root_base = root_base?;
+                    let allow_script_field = matches!(language, "typescript" | "javascript");
                     if field_part.is_empty()
-                        || !field_part.chars().all(|c| c.is_alphanumeric() || c == '_')
+                        || !field_part.chars().all(|c| {
+                            c.is_alphanumeric()
+                                || c == '_'
+                                || (allow_script_field && matches!(c, '$' | '#'))
+                        })
                     {
                         return None;
                     }
@@ -349,10 +359,13 @@ fn chained_receiver(
     }
     let root_part = raw_parts[0];
     let field_parts = &raw_parts[1..];
-    if !field_parts
-        .iter()
-        .all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '_'))
-    {
+    let allow_script_field = matches!(language, "typescript" | "javascript");
+    if !field_parts.iter().all(|p| {
+        !p.is_empty()
+            && p.chars().all(|c| {
+                c.is_alphanumeric() || c == '_' || (allow_script_field && matches!(c, '$' | '#'))
+            })
+    }) {
         return None;
     }
     let root_type = resolve_simple_root(tree, source, navigation, root_part, node, owners, unit)?;

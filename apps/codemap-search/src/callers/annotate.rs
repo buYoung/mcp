@@ -304,6 +304,14 @@ fn precise_navigation_callers(
         });
     }
     let is_rust_target = target_file_path.ends_with(".rs");
+    let is_script_target = crate::lang::spec_for_path(Path::new(target_file_path)).is_some_and(
+        |spec| {
+            matches!(
+                spec.language_name(),
+                "typescript" | "javascript" | "vue" | "astro" | "svelte"
+            )
+        },
+    );
     let rust_crate_local = is_rust_target
         && rust_crates.is_some()
         && resolver.is_rust_crate_local_symbol(target_file_path, target);
@@ -330,8 +338,12 @@ fn precise_navigation_callers(
     // this exact source definition, including through conditional reexports.
     let mut relevant_names = HashSet::from([target.name.as_str()]);
     let mut is_alias_limited = false;
-    if is_rust_target {
+    if is_rust_target || is_script_target {
         let mut checked_names: HashSet<&str> = HashSet::new();
+        let target_stem = Path::new(target_file_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
         for round in 0..16 {
             let before = relevant_names.len();
             let new_names: Vec<&str> = relevant_names
@@ -352,7 +364,18 @@ fn precise_navigation_callers(
                 None => Box::new(snapshot.iter().map(|file| &**file)),
             };
             for import in import_files
-                .filter(|file| file.file_path.ends_with(".rs") && can_reach_target(&file.file_path))
+                .filter(|file| {
+                    if is_rust_target {
+                        file.file_path.ends_with(".rs") && can_reach_target(&file.file_path)
+                    } else {
+                        crate::lang::spec_for_path(Path::new(&file.file_path)).is_some_and(|spec| {
+                            matches!(
+                                spec.language_name(),
+                                "typescript" | "javascript" | "vue" | "astro" | "svelte"
+                            )
+                        })
+                    }
+                })
                 .filter_map(|file| file.navigation.as_ref())
                 .flat_map(|navigation| &navigation.imports)
             {
@@ -368,6 +391,40 @@ fn precise_navigation_callers(
                         break;
                     }
                     relevant_names.insert(import.local_name.as_str());
+                }
+            }
+            // Round 0 for scripts: also collect default-import aliases referencing this module.
+            if round == 0 && is_script_target && !target_stem.is_empty() {
+                for file in snapshot.iter().filter(|file| {
+                    file.navigation.is_some()
+                        && crate::lang::spec_for_path(Path::new(&file.file_path)).is_some_and(
+                            |spec| {
+                                matches!(
+                                    spec.language_name(),
+                                    "typescript" | "javascript" | "vue" | "astro" | "svelte"
+                                )
+                            },
+                        )
+                }) {
+                    for import in &file.navigation.as_ref().unwrap().imports {
+                        if import.kind == crate::parser::ImportKind::Default
+                            && import
+                                .source
+                                .as_deref()
+                                .is_some_and(|src| src.contains(target_stem))
+                        {
+                            if !relevant_names.contains(import.local_name.as_str())
+                                && relevant_names.len() >= 256
+                            {
+                                is_alias_limited = true;
+                                break;
+                            }
+                            relevant_names.insert(import.local_name.as_str());
+                        }
+                    }
+                    if is_alias_limited {
+                        break;
+                    }
                 }
             }
             if relevant_names.len() == before || is_alias_limited {

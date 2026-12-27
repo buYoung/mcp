@@ -359,6 +359,8 @@ fn quoted_value_end(bytes: &[u8], start: usize) -> Option<usize> {
 fn script_grammar(attributes: &str) -> &'static str {
     match language_attribute(attributes).as_deref() {
         Some("ts" | "typescript") => "ts",
+        Some("tsx") => "tsx",
+        Some("jsx") => "jsx",
         _ => "js",
     }
 }

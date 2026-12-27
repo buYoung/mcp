@@ -277,6 +277,16 @@ fn module_may_hold(module: &str, target_file: &str) -> bool {
         .split('/')
         .map(|part| part.split('.').next().unwrap_or(part).to_lowercase())
         .collect();
+    // Handle scoped packages like `@grafana/ui` mapped to `packages/grafana-ui/...`.
+    if let Some(rest) = module.strip_prefix('@') {
+        if let Some((scope, tail)) = rest.split_once('/') {
+            let pkg = tail.split('/').next().unwrap_or(tail);
+            let joined = format!("{}-{}", scope.to_lowercase(), pkg.to_lowercase());
+            if components.contains(&joined) {
+                return true;
+            }
+        }
+    }
     module
         .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
         .filter(|segment| !segment.is_empty())
@@ -1421,13 +1431,34 @@ impl<'a> SourceResolver<'a> {
             return None;
         }
         let invocation = text(at, &source)?;
-        let callee = if language == "asm" {
+        let raw_callee = if language == "asm" {
             invocation.split_whitespace().last().unwrap_or("")
         } else {
             invocation.split_once('(').map_or_else(
                 || invocation.split_whitespace().next().unwrap_or(""),
                 |(callee, _)| callee.trim(),
             )
+        };
+        // Strip generic type arguments on direct calls (`parse<User>(raw)`).
+        let callee = if matches!(
+            language,
+            "typescript"
+                | "java"
+                | "csharp"
+                | "kotlin"
+                | "swift"
+                | "cpp"
+                | "dart"
+                | "scala"
+                | "vue"
+                | "astro"
+                | "svelte"
+        ) {
+            raw_callee
+                .split_once('<')
+                .map_or(raw_callee, |(base, _)| base.trim())
+        } else {
+            raw_callee
         };
         if !has_explicit_self && callee != call.name {
             return None;
@@ -1531,7 +1562,9 @@ impl<'a> SourceResolver<'a> {
                     && node_at(source, &import.range).is_some_and(|node| same_tree(node, at))
                     && matches!(
                         (&import.kind, call.receiver.is_some()),
-                        (ImportKind::Named, false) | (ImportKind::Namespace, true)
+                        (ImportKind::Named, false)
+                            | (ImportKind::Default, false)
+                            | (ImportKind::Namespace, true)
                     )
             })
             .collect();
@@ -1542,6 +1575,8 @@ impl<'a> SourceResolver<'a> {
         let module = self.script_module(&file.file_path, import.source.as_deref()?)?;
         let name = if call.receiver.is_some() {
             call.name.as_str()
+        } else if import.kind == ImportKind::Default {
+            "default"
         } else {
             import.imported_name.as_deref()?
         };

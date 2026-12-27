@@ -86,10 +86,35 @@ fn declared_field_type<'s>(class: Node, field: &str, source: &'s Source) -> Opti
     let [Some(annotation)] = annotations.as_slice() else {
         return None;
     };
-    let typ = annotation.named_child(0)?;
-    (typ.kind() == "type_identifier")
-        .then(|| text(typ, source))
-        .flatten()
+    unwrap_ts_class_type(annotation.named_child(0)?, source)
+}
+
+fn unwrap_ts_class_type<'s>(typ: Node, source: &'s Source) -> Option<&'s str> {
+    match typ.kind() {
+        "type_identifier" => text(typ, source),
+        "generic_type" => typ
+            .child_by_field_name("name")
+            .filter(|name| name.kind() == "type_identifier")
+            .and_then(|name| text(name, source)),
+        "parenthesized_type" => typ
+            .named_child(0)
+            .and_then(|inner| unwrap_ts_class_type(inner, source)),
+        "union_type" => {
+            let mut cursor = typ.walk();
+            let non_nullish: Vec<Node> = typ
+                .named_children(&mut cursor)
+                .filter(|branch| {
+                    let raw = text(*branch, source).unwrap_or("").trim();
+                    !matches!(raw, "null" | "undefined" | "void")
+                })
+                .collect();
+            let [only] = non_nullish.as_slice() else {
+                return None;
+            };
+            unwrap_ts_class_type(*only, source)
+        }
+        _ => None,
+    }
 }
 
 impl<'a> SourceResolver<'a> {
@@ -104,7 +129,7 @@ impl<'a> SourceResolver<'a> {
         if field.is_empty()
             || !field
                 .chars()
-                .all(|character| character.is_alphanumeric() || matches!(character, '_' | '$'))
+                .all(|character| character.is_alphanumeric() || matches!(character, '_' | '$' | '#'))
         {
             return None;
         }
