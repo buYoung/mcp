@@ -124,7 +124,12 @@ def apply_pin(root, tag, commit):
     start = text.index('"subject": {')
     end = text.index('}', start)
     block = text[start:end]
-    version = re.search(r'"version": "([^"]+)"', block).group(1)
+    old_version = re.search(r'"version": "([^"]+)"', block).group(1)
+    cargo_toml = REPO / 'apps/codemap-search/Cargo.toml'
+    version_match = re.search(r'(?m)^version = "([^"]+)"$', cargo_toml.read_text()) if cargo_toml.exists() else None
+    version = version_match.group(1) if version_match else old_version
+    if version != old_version:
+        block = replace_once(block, r'"version": "[^"]+"', f'"version": "{version}"', 'lock version')
     block = replace_once(block, r'"git_ref": "[^"]+"', f'"git_ref": "{tag}"', 'lock git_ref')
     block = replace_once(block, r'"commit": "[0-9a-f]{40}"', f'"commit": "{commit}"', 'lock commit')
     lock.write_text(text[:start] + block + text[end:])
@@ -135,7 +140,7 @@ def apply_pin(root, tag, commit):
     contract.write_text(replace_once(contract.read_text(), r'(?m)^TARGET_LOCK_SHA256 = "[0-9a-f]{64}"$',
                                      f'TARGET_LOCK_SHA256 = "{digest}"', 'TARGET_LOCK_SHA256'))
     checks = Path(root) / 'checks.py'
-    checks.write_text(replace_once(checks.read_text(), r'\("' + re.escape(version) + r'", "[^"]+", "[0-9a-f]{40}"\)\)',
+    checks.write_text(replace_once(checks.read_text(), r'\("' + re.escape(old_version) + r'", "[^"]+", "[0-9a-f]{40}"\)\)',
                                    f'("{version}", "{tag}", "{commit}"))', 'checks.py subject assertion'))
     return digest
 

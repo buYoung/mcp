@@ -32,7 +32,7 @@ def parse_args():
     parser.add_argument("--language", action="append", choices=[row["language"] for row in manifest["languages"]],
         help="대상 언어. 반복 지정 가능, 생략하면 전체")
     parser.add_argument("--profile", action="append", choices=("default", "structural"),
-        help="검증 설정. 생략하면 두 설정 모두")
+        help="검증 설정. 생략하면 default(v34 이후 structural은 동일 설정의 레거시 별칭)")
     parser.add_argument("--repository", action="append", help="public 전용 owner/repository. 반복 지정 가능")
     parser.add_argument("--binary", type=Path, help="이 바이너리로 검사하며 자동 빌드는 생략")
     parser.add_argument("--cache", type=Path,

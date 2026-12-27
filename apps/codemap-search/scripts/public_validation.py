@@ -670,7 +670,7 @@ def run_validation(args):
         "python": sys.version, "platform": sys.platform,
         "git": command(["git", "--version"]), "tokei": command(["tokei", "--version"]),
         "go": command(["go", "version"]), "rust_analyzer": command(["rust-analyzer", "--version"]),
-        "profiles": list(dict.fromkeys(args.profile or ["default", "structural"])),
+        "profiles": list(dict.fromkeys(args.profile or ["default"])),
         "jobs": jobs, "results": [], "errors": [],
     }
     shutil.copy(Path(__file__), output_root / "runner.py")
@@ -738,7 +738,7 @@ def run_regressions(args, output_root):
     ):
         if getattr(args, "language", None) and language not in args.language:
             continue
-        for profile in args.profile or ["default", "structural"]:
+        for profile in args.profile or ["default"]:
             output = output_root / f"regression-{language}-{profile}"
             root = output / "source"
             root.mkdir(parents=True)
