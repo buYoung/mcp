@@ -257,9 +257,30 @@ def run_one_solve(
         (slot_dir / "answer.txt").write_text(obs["answer"], encoding="utf-8")
         obs["exit_code"] = rc
         obs["wall_seconds"] = wall_s
+        (slot_dir / "solve.json").write_text(
+            json.dumps({k: v for k, v in obs.items() if k != "answer"}, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
         return obs
     finally:
         shutil.rmtree(cloned_source, ignore_errors=True)
+
+
+def summarize_judgment(validated: dict) -> dict:
+    core = [f for f in validated["facts"] if f["level"] == "core"]
+    ext = [f for f in validated["facts"] if f["level"] == "extended"]
+    return {
+        "core_fulfilled": sum(1 for f in core if f["state"] == "fulfilled"),
+        "core_total": len(core),
+        "extended_fulfilled": sum(1 for f in ext if f["state"] == "fulfilled"),
+        "extended_total": len(ext),
+        "fulfilled": sum(1 for f in validated["facts"] if f["state"] == "fulfilled"),
+        "correct": sum(1 for f in validated["facts"] if f["correct"]["value"] is True),
+        "supported": sum(1 for f in validated["facts"] if f["supported"]["value"] is True),
+        "total_facts": len(validated["facts"]),
+        "core_complete": validated["core_complete"],
+        "missed_ids": [f["fact_id"] for f in validated["facts"] if f["state"] != "fulfilled"],
+    }
 
 
 def grade_answer(
@@ -273,9 +294,10 @@ def grade_answer(
     custom_evidence: dict | None = None,
     custom_source_commit: str | None = None,
 ) -> dict:
-    from benchmark.pi import pi_grader, route_grading, support
+    from benchmark.pi import grading_support as support, pi_grader, route_grading
 
     grade_dir.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(grade_dir / "grader", ignore_errors=True)
     run_obj = {
         "id": answer_id,
         "answer": answer_text,
@@ -349,23 +371,15 @@ def grade_answer(
         "grader_timeout_seconds": 300,
     }
     res = pi_grader.execute(grade_dir / "grader", prompt, settings=settings, output_schema=schema)
+    if res.get("status") != "completed" or not res.get("answer"):
+        raise RuntimeError(
+            f"pi_grader failed for {answer_id}: status={res.get('status')} "
+            f"error={res.get('error')} condition_errors={res.get('condition_errors')}"
+        )
     judgment = route_grading.parse_judgment(res["answer"])
     validated = route_grading.validate_judgment(question, judgment, blind_id, record)
     (grade_dir / "judgment.json").write_text(json.dumps(validated, indent=2, ensure_ascii=False), encoding="utf-8")
-    core = [f for f in validated["facts"] if f["level"] == "core"]
-    ext = [f for f in validated["facts"] if f["level"] == "extended"]
-    return {
-        "core_fulfilled": sum(1 for f in core if f["state"] == "fulfilled"),
-        "core_total": len(core),
-        "extended_fulfilled": sum(1 for f in ext if f["state"] == "fulfilled"),
-        "extended_total": len(ext),
-        "fulfilled": sum(1 for f in validated["facts"] if f["state"] == "fulfilled"),
-        "correct": sum(1 for f in validated["facts"] if f["correct"]["value"] is True),
-        "supported": sum(1 for f in validated["facts"] if f["supported"]["value"] is True),
-        "total_facts": len(validated["facts"]),
-        "core_complete": validated["core_complete"],
-        "missed_ids": [f["fact_id"] for f in validated["facts"] if f["state"] != "fulfilled"],
-    }
+    return summarize_judgment(validated)
 
 
 def main() -> int:
@@ -384,11 +398,13 @@ def main() -> int:
     parser.add_argument("--thinking", default="medium")
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--skip-baseline", action="store_true")
+    parser.add_argument("--resume", action="store_true", help="Reuse completed answer.txt / judgment.json in --work-dir")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
     os.environ["CODEMAP_BENCH_CACHE"] = str(args.cache.resolve())
     if args.target in ("grafana", "zed"):
+        os.environ["BENCH_TARGET"] = args.target
         os.environ["CODEMAP_BENCH_TARGET"] = args.target
     dataset, _ = load_dataset(args.target, args.dataset)
     custom_evidence = dataset.get("evidence") if args.target == "custom" else None
@@ -413,28 +429,48 @@ def main() -> int:
             for label, binary in arms:
                 slot_name = f"r{rep}-{q['id']}-{label}"
                 slot_dir = args.work_dir / "slots" / slot_name
-                print(f"[variant_smoke] running {slot_name}...", flush=True)
-                solve = run_one_solve(
-                    binary=binary,
-                    baseline_source=baseline_source,
-                    question=q,
-                    slot_dir=slot_dir,
-                    neutral_work_root=neutral_root,
-                    provider=args.provider,
-                    model=args.model,
-                    thinking=args.thinking,
-                    timeout_s=args.timeout,
-                )
-                grade = grade_answer(
-                    question=q,
-                    answer_text=solve["answer"],
-                    baseline_source=baseline_source,
-                    grade_dir=slot_dir / "grade",
-                    seed=20260907 + rep,
-                    answer_id=slot_name,
-                    custom_evidence=custom_evidence,
-                    custom_source_commit=custom_source_commit,
-                )
+                answer_file = slot_dir / "answer.txt"
+                events_file = slot_dir / "events.jsonl"
+                solve_file = slot_dir / "solve.json"
+                judgment_file = slot_dir / "grade" / "judgment.json"
+                if args.resume and answer_file.is_file() and events_file.is_file() and answer_file.stat().st_size > 0:
+                    print(f"[variant_smoke] reusing solve {slot_name}...", flush=True)
+                    solve = parse_pi_events(events_file)
+                    solve["answer"] = answer_file.read_text(encoding="utf-8")
+                    if solve_file.is_file():
+                        saved = json.loads(solve_file.read_text(encoding="utf-8"))
+                        solve["exit_code"] = saved.get("exit_code", 0)
+                        solve["wall_seconds"] = saved.get("wall_seconds", 0.0)
+                    else:
+                        solve["exit_code"] = 0
+                        solve["wall_seconds"] = 0.0
+                else:
+                    print(f"[variant_smoke] running {slot_name}...", flush=True)
+                    solve = run_one_solve(
+                        binary=binary,
+                        baseline_source=baseline_source,
+                        question=q,
+                        slot_dir=slot_dir,
+                        neutral_work_root=neutral_root,
+                        provider=args.provider,
+                        model=args.model,
+                        thinking=args.thinking,
+                        timeout_s=args.timeout,
+                    )
+                if args.resume and judgment_file.is_file():
+                    print(f"[variant_smoke] reusing grade {slot_name}...", flush=True)
+                    grade = summarize_judgment(json.loads(judgment_file.read_text(encoding="utf-8")))
+                else:
+                    grade = grade_answer(
+                        question=q,
+                        answer_text=solve["answer"],
+                        baseline_source=baseline_source,
+                        grade_dir=slot_dir / "grade",
+                        seed=20260907 + rep,
+                        answer_id=slot_name,
+                        custom_evidence=custom_evidence,
+                        custom_source_commit=custom_source_commit,
+                    )
                 row = {
                     "repeat": rep,
                     "question_id": q["id"],
