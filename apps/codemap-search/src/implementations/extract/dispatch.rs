@@ -23,6 +23,18 @@ impl Owners<'_, '_> {
 }
 
 fn count_arguments(node: Node<'_>) -> Option<usize> {
+    if let Some(suffix) = child(node, &["call_suffix"]) {
+        let mut count = child(suffix, &["value_arguments"]).map_or(0, |list| {
+            children(list)
+                .into_iter()
+                .filter(|n| !matches!(n.kind(), "comment" | "line_comment" | "block_comment"))
+                .count()
+        });
+        if child(suffix, &["annotated_lambda", "lambda_literal"]).is_some() {
+            count += 1;
+        }
+        return Some(count);
+    }
     node.child_by_field_name("arguments")
         .or_else(|| child(node, &["argument_list", "arguments", "value_arguments"]))
         .map(|list| {
@@ -164,31 +176,47 @@ fn receiver_type(
     let is_base = is_base_receiver(receiver, language);
     let field = receiver.and_then(|receiver| self_field(receiver, language));
     if is_self || is_implicit || is_base || field.is_some() {
-        let (owner_node, index) = enclosing_owner(node, owners.nodes, unit)?;
+        let Some((owner_node, index)) = enclosing_owner(node, owners.nodes, unit) else {
+            if language == "swift" && !is_base {
+                let ext = swift_enclosing_extension_type(node, source)?;
+                let steps = field
+                    .map(|f| vec![ReceiverStep::Field(f.to_string())])
+                    .unwrap_or_default();
+                return Some((at_call(ext, node), steps, ReceiverKind::Value));
+            }
+            return None;
+        };
         let owner = &unit.types[index];
+        let owner_ref = || TypeReference {
+            name: owner.qualified_name.clone(),
+            arguments: owner.parameters.clone(),
+            range: range(node),
+            conditions: Vec::new(),
+        };
         if let Some(field) = field {
-            return owners
-                .field_type(owner_node, field, language, source)
-                .map(|typ| (at_call(typ, node), Vec::new(), ReceiverKind::Value));
+            if let Some(typ) = owners.field_type(owner_node, field, language, source) {
+                return Some((at_call(typ, node), Vec::new(), ReceiverKind::Value));
+            }
+            if owner.is_partial || !owner.bases.is_empty() {
+                return Some((
+                    owner_ref(),
+                    vec![ReceiverStep::Field(field.to_string())],
+                    ReceiverKind::Value,
+                ));
+            }
+            return None;
         }
         if is_base {
-            // Several bases leave `super` to a resolution order this proof does not model.
-            let [base] = owner.bases.as_slice() else {
-                return None;
-            };
-            return Some((at_call(base.clone(), node), Vec::new(), ReceiverKind::Base));
+            if let [base] = owner.bases.as_slice() {
+                return Some((at_call(base.clone(), node), Vec::new(), ReceiverKind::Base));
+            }
+            if !owner.bases.is_empty() {
+                return Some((owner_ref(), Vec::new(), ReceiverKind::Base));
+            }
+            return None;
         }
         // The type's own parameters stand for its arguments inside it.
-        return Some((
-            TypeReference {
-                name: owner.qualified_name.clone(),
-                arguments: owner.parameters.clone(),
-                range: range(node),
-                conditions: Vec::new(),
-            },
-            Vec::new(),
-            ReceiverKind::Value,
-        ));
+        return Some((owner_ref(), Vec::new(), ReceiverKind::Value));
     }
     let receiver = receiver?;
     if !receiver
@@ -202,9 +230,40 @@ fn receiver_type(
     }
     // An undeclared name in a type with implicit members may be one of its fields.
     if has_implicit_members(language) {
-        if let Some((owner_node, _)) = enclosing_owner(node, owners.nodes, unit) {
+        if let Some((owner_node, index)) = enclosing_owner(node, owners.nodes, unit) {
             if let Some(typ) = owners.field_type(owner_node, receiver, language, source) {
                 return Some((at_call(typ, node), Vec::new(), ReceiverKind::Value));
+            }
+            let owner = &unit.types[index];
+            if !receiver
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_uppercase())
+                && (owner.is_partial || !owner.bases.is_empty())
+            {
+                return Some((
+                    TypeReference {
+                        name: owner.qualified_name.clone(),
+                        arguments: owner.parameters.clone(),
+                        range: range(node),
+                        conditions: Vec::new(),
+                    },
+                    vec![ReceiverStep::Field(receiver.to_string())],
+                    ReceiverKind::Value,
+                ));
+            }
+        } else if language == "swift"
+            && !receiver
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_uppercase())
+        {
+            if let Some(ext) = swift_enclosing_extension_type(node, source) {
+                return Some((
+                    at_call(ext, node),
+                    vec![ReceiverStep::Field(receiver.to_string())],
+                    ReceiverKind::Value,
+                ));
             }
         }
     }
@@ -226,6 +285,24 @@ fn receiver_type(
             Vec::new(),
             ReceiverKind::Type,
         ));
+    }
+    None
+}
+
+fn swift_enclosing_extension_type(node: Node<'_>, source: &[u8]) -> Option<TypeReference> {
+    let mut crossed_method = false;
+    for parent in crate::parser::ancestors(node) {
+        if parent.kind() == "class_declaration" && modifier(parent, "extension", source) {
+            return parent
+                .child_by_field_name("name")
+                .and_then(|name| reference(name, source));
+        }
+        if is_method(parent) {
+            if crossed_method {
+                return None;
+            }
+            crossed_method = true;
+        }
     }
     None
 }

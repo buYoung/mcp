@@ -51,7 +51,14 @@ pub(crate) fn capture(path: &Path, source: &str) -> Result<CapturedSource, Strin
         let Some(node) = super::structure::symbol_node(&tree, symbol, source) else {
             continue;
         };
-        if node.has_error() || node.is_missing() || node.child_by_field_name("body").is_none() {
+        let has_callable_body = node.child_by_field_name("body").is_some() || {
+            let mut cursor = node.walk();
+            let found = node
+                .named_children(&mut cursor)
+                .any(|c| matches!(c.kind(), "function_body" | "block" | "statement_block"));
+            found
+        };
+        if node.has_error() || node.is_missing() || !has_callable_body {
             continue;
         }
         let mut ancestor = node.parent();

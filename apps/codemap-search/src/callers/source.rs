@@ -124,13 +124,33 @@ impl SourceSyntax {
         while let Some(node) = current {
             if matches!(
                 node.kind(),
-                "field_expression" | "member_expression" | "attribute" | "selector_expression"
+                "field_expression"
+                    | "member_expression"
+                    | "attribute"
+                    | "selector_expression"
+                    | "member_access_expression"
+                    | "dot_index_expression"
+                    | "method_index_expression"
+                    | "field_access"
             ) {
-                return ["field", "property", "attribute"].iter().any(|field| {
-                    node.child_by_field_name(field).is_some_and(|member| {
-                        member.start_byte() <= range.start && range.end <= member.end_byte()
-                    })
+                return ["field", "property", "attribute", "name", "method"]
+                    .iter()
+                    .any(|field| {
+                        node.child_by_field_name(field).is_some_and(|member| {
+                            member.start_byte() <= range.start && range.end <= member.end_byte()
+                        })
+                    });
+            }
+            if node.kind() == "navigation_expression" {
+                let mut cursor = node.walk();
+                let in_suffix = node.named_children(&mut cursor).any(|child| {
+                    child.kind() == "navigation_suffix"
+                        && child.start_byte() <= range.start
+                        && range.end <= child.end_byte()
                 });
+                if in_suffix {
+                    return true;
+                }
             }
             current = node.parent();
         }
@@ -152,10 +172,23 @@ impl SourceSyntax {
             .tree_for_range(&call.range)?
             .root_node()
             .descendant_for_point_range(start, end)?;
-        if node.kind() != "call_expression" {
+        if node.kind() == "method_invocation" {
+            return Some(
+                node.child_by_field_name("object")
+                    .or_else(|| node.child_by_field_name("receiver"))
+                    .is_some(),
+            );
+        }
+        if !matches!(
+            node.kind(),
+            "call_expression" | "invocation_expression" | "function_call"
+        ) {
             return None;
         }
-        let mut function = node.child_by_field_name("function")?;
+        let mut function = node
+            .child_by_field_name("function")
+            .or_else(|| node.child_by_field_name("name"))
+            .or_else(|| node.named_child(0))?;
         while matches!(
             function.kind(),
             "generic_function" | "parenthesized_expression"
@@ -166,7 +199,15 @@ impl SourceSyntax {
         }
         Some(matches!(
             function.kind(),
-            "field_expression" | "member_expression" | "attribute" | "selector_expression"
+            "field_expression"
+                | "member_expression"
+                | "attribute"
+                | "selector_expression"
+                | "member_access_expression"
+                | "navigation_expression"
+                | "dot_index_expression"
+                | "method_index_expression"
+                | "field_access"
         ))
     }
 }

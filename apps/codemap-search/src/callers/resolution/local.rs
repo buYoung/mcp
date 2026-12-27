@@ -577,19 +577,32 @@ fn fixed_call_argument_count(source: &Source, at: Node) -> Option<usize> {
         });
         found
     })?;
+    let mut trailing_lambda = 0usize;
     let args = if args.kind() == "call_suffix" {
+        if args.has_error() {
+            return None;
+        }
         let mut cursor = args.walk();
-        let found = args
-            .named_children(&mut cursor)
-            .find(|c| c.kind() == "value_arguments")?;
-        found
+        let mut value_args = None;
+        for c in args.named_children(&mut cursor) {
+            if c.kind() == "value_arguments" {
+                value_args = Some(c);
+            } else if matches!(c.kind(), "annotated_lambda" | "lambda_literal") {
+                trailing_lambda = 1;
+            }
+        }
+        match value_args {
+            Some(va) => va,
+            None if trailing_lambda > 0 => return Some(trailing_lambda),
+            None => return None,
+        }
     } else {
         args
     };
     if args.has_error() {
         return None;
     }
-    let mut count = 0usize;
+    let mut count = trailing_lambda;
     let mut cursor = args.walk();
     for child in args.named_children(&mut cursor) {
         if matches!(
@@ -1165,9 +1178,9 @@ impl<'a> SourceResolver<'a> {
         else {
             return false;
         };
-        // JavaScript allows calling any function with extra or omitted arguments at runtime.
-        if matches!(caller_lang, "javascript" | "vue" | "astro" | "svelte")
-            || matches!(target_lang, "javascript" | "vue" | "astro" | "svelte")
+        // JavaScript and Lua allow calling any function with extra or omitted arguments at runtime.
+        if matches!(caller_lang, "javascript" | "vue" | "astro" | "svelte" | "lua")
+            || matches!(target_lang, "javascript" | "vue" | "astro" | "svelte" | "lua")
         {
             return false;
         }
@@ -1390,6 +1403,60 @@ impl<'a> SourceResolver<'a> {
         names.contains(name)
     }
 
+    /// Same-file Lua `self:fn()` (inside `function M:caller()`) and `M.fn()` / `M:fn()`.
+    fn lua_same_file_table_call(
+        &self,
+        file: &'a ExtractedFile,
+        call: &CallSite,
+        source: &Source,
+        _at: Node,
+        receiver: &str,
+    ) -> Option<Target<'a>> {
+        let owner_table: String = if receiver == "self" {
+            let enclosing = file
+                .symbols
+                .iter()
+                .filter(|sym| {
+                    sym.kind == "fn"
+                        && sym.owner.is_some()
+                        && sym.range.start_line <= call.range.start_line
+                        && call.range.end_line <= sym.range.end_line
+                })
+                .min_by_key(|sym| sym.range.end_line.saturating_sub(sym.range.start_line))?;
+            enclosing.owner.clone()?
+        } else {
+            if !receiver.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                return None;
+            }
+            // Don't hijack calls on imported `require` aliases or parameters.
+            if source
+                .extracted
+                .navigation
+                .as_ref()
+                .is_some_and(|nav| nav.imports.iter().any(|imp| imp.local_name == receiver))
+            {
+                return None;
+            }
+            receiver.to_string()
+        };
+        let targets: Vec<Target<'a>> = file
+            .symbols
+            .iter()
+            .filter(|sym| {
+                sym.kind == "fn"
+                    && sym.name == call.name
+                    && sym.owner.as_deref() == Some(owner_table.as_str())
+                    && current_symbol(source, sym)
+            })
+            .map(|symbol| Target {
+                file,
+                symbol,
+                is_precise: true,
+            })
+            .collect();
+        unique(targets)
+    }
+
     pub(super) fn resolve_local_call(
         &self,
         file: &'a ExtractedFile,
@@ -1415,6 +1482,13 @@ impl<'a> SourceResolver<'a> {
         if language == "typescript" {
             if let Some(target) = self.typed_field_call(file, call, &source, at) {
                 return Some(target);
+            }
+        }
+        if language == "lua" {
+            if let Some(receiver) = call.receiver.as_deref() {
+                if let Some(target) = self.lua_same_file_table_call(file, call, &source, at, receiver) {
+                    return Some(target);
+                }
             }
         }
         let has_explicit_self = matches!(

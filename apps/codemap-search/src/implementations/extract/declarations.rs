@@ -181,7 +181,8 @@ pub(super) fn type_declaration(
         is_abstract: is_contract
             || modifier(node, "abstract", source)
             || node.kind() == "abstract_class_declaration",
-        is_final: modifier(node, "final", source) || modifier(node, "sealed", source),
+        is_final: modifier(node, "final", source)
+            || (language == "csharp" && modifier(node, "sealed", source)),
         is_complete: if language == "go" {
             !node.has_error()
         } else {
@@ -627,7 +628,7 @@ pub(super) fn method(
         params.truncate(32);
     }
     let type_parameters = parameters(signature, source);
-    let return_type = signature
+    let mut return_type = signature
         .child_by_field_name("return_type")
         .or_else(|| signature.child_by_field_name("returns"))
         .or_else(|| signature.child_by_field_name("result"))
@@ -638,6 +639,30 @@ pub(super) fn method(
                 .to_string()
         })
         .unwrap_or_default();
+    if return_type.is_empty() && language == "kotlin" {
+        let mut saw_params = false;
+        for child_node in children(signature) {
+            if child_node.kind() == "function_value_parameters" {
+                saw_params = true;
+                continue;
+            }
+            if !saw_params {
+                continue;
+            }
+            if matches!(child_node.kind(), "function_body" | "type_constraints") {
+                break;
+            }
+            if matches!(
+                child_node.kind(),
+                "user_type" | "nullable_type" | "non_nullable_type" | "function_type" | "parenthesized_type"
+            ) {
+                return_type = compact(text(child_node, source))
+                    .trim_start_matches(':')
+                    .to_string();
+                break;
+            }
+        }
+    }
     let is_abstract = modifier(node, "abstract", source)
         || node.kind() == "abstract_method_signature"
         || is_contract && !has_body(node)
@@ -690,7 +715,8 @@ pub(super) fn method(
                 .iter()
                 .any(|access| modifier(node, access, source))
             || language == "dart" && symbol.name.starts_with('_'),
-        is_final: modifier(node, "final", source) || modifier(node, "sealed", source),
+        is_final: modifier(node, "final", source)
+            || (language == "csharp" && modifier(node, "sealed", source)),
         is_virtual: is_contract
             || is_abstract
             || modifier(node, "virtual", source)

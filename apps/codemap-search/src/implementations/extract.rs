@@ -70,6 +70,7 @@ pub(super) fn is_type(node: Node<'_>) -> bool {
             | "struct_specifier"
             | "struct_declaration"
             | "record_declaration"
+            | "enum_declaration"
             | "interface_declaration"
             | "trait_definition"
             | "trait_declaration"

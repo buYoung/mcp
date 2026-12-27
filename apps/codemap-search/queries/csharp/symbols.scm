@@ -24,3 +24,5 @@
     (variable_declarator name: (identifier) @symbol.name))) @symbol.field
 
 (string_literal) @literal.string
+(verbatim_string_literal) @literal.string
+(raw_string_literal) @literal.string

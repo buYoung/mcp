@@ -42,7 +42,7 @@ impl Program {
                             .to_owned();
                     }
                 }
-                if matches!(kind, "import_declaration" | "import_header") {
+                if matches!(kind, "import_declaration" | "import_header" | "import") {
                     let text = source
                         .text(Some(id))
                         .trim_start_matches("import ")

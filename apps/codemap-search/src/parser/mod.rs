@@ -584,6 +584,19 @@ fn call_name_and_receiver(function_node: Node, source: &[u8]) -> Option<(String,
 
 fn call_site_from_node(node: Node, source: &[u8]) -> Option<CallSite> {
     let (name, receiver) = match node.kind() {
+        "method_reference" => {
+            let text = node_text(node, source)?;
+            let (left, right) = text.rsplit_once("::")?;
+            let right = right.trim();
+            let left = normalize_navigation_text(left.to_string());
+            if right == "new" {
+                let name = base_name_from_text(&left)?;
+                (name, None)
+            } else {
+                let name = base_name_from_text(right)?;
+                (name, (!left.is_empty()).then_some(left))
+            }
+        }
         "method_invocation" => {
             let name = node
                 .child_by_field_name("name")
@@ -1016,6 +1029,19 @@ fn push_named_imports(
 fn dotted_import_entry(path: &str, alias: Option<&str>, range: CodeRange) -> Option<ImportEntry> {
     let cleaned_path = path.trim().trim_end_matches(';').trim();
     if cleaned_path.is_empty() {
+        return None;
+    }
+    if let Some(pkg) = cleaned_path.strip_suffix(".*") {
+        let source = pkg.trim();
+        if !source.is_empty() {
+            return Some(ImportEntry {
+                local_name: "*".to_string(),
+                imported_name: None,
+                source: Some(source.to_string()),
+                kind: ImportKind::Glob,
+                range,
+            });
+        }
         return None;
     }
     let imported_name = base_name_from_text(cleaned_path)?;

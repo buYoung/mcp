@@ -188,7 +188,10 @@ fn decorator_lines_above(file_path: &str, start_line: usize, root: &Path) -> Vec
             idx -= 1;
             continue;
         }
-        if trimmed.starts_with('@') || trimmed.starts_with("#[") {
+        if trimmed.starts_with('@')
+            || trimmed.starts_with("#[")
+            || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+        {
             collected.push(trimmed.to_string());
             idx -= 1;
             continue;
