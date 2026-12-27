@@ -180,6 +180,12 @@ pub(crate) struct SourceResolver<'a> {
     go_import_paths: RefCell<HashMap<(PathBuf, String), Option<PathBuf>>>,
     /// Workspace-relative directory resolved for a `(anchor_dir, go_import_path)` pair.
     go_import_dirs: RefCell<HashMap<(PathBuf, String), Option<String>>>,
+    /// Non-test `.go` files grouped by parent directory, built lazily once per resolver.
+    go_dir_files: RefCell<Option<HashMap<PathBuf, Vec<&'a ExtractedFile>>>>,
+    /// Cached declared Go package name per directory.
+    go_dir_packages: RefCell<HashMap<PathBuf, Option<String>>>,
+    /// Cached inferred RHS types for Go `:=` / untyped `var` bindings `(file, decl_start, name)`.
+    go_rhs_types: RefCell<HashMap<(String, usize, String), Option<String>>>,
     /// Per-file cached Rust scope index (imports, mod items, local defs, unknown cfg bindings).
     rust_file_indexes: RefCell<HashMap<String, Rc<rust_files::RustFileIndex>>>,
     /// Cached `rust_root` results with their proof dependencies.
@@ -493,6 +499,9 @@ impl<'a> SourceResolver<'a> {
             go_works: RefCell::new(HashMap::new()),
             go_import_paths: RefCell::new(HashMap::new()),
             go_import_dirs: RefCell::new(HashMap::new()),
+            go_dir_files: RefCell::new(None),
+            go_dir_packages: RefCell::new(HashMap::new()),
+            go_rhs_types: RefCell::new(HashMap::new()),
             rust_file_indexes: RefCell::new(HashMap::new()),
             rust_roots: RefCell::new(HashMap::new()),
             rust_deps: RefCell::new(HashMap::new()),
@@ -1476,21 +1485,57 @@ impl<'a> SourceResolver<'a> {
         self.rust_lookup(file, range, path, kind, depth)
     }
 
-    fn go_directory_package(&self, directory: &Path) -> Option<String> {
-        let packages: HashSet<_> = self
-            .files
-            .iter()
-            .filter(|file| {
-                file.file_path.ends_with(".go")
-                    && !file.file_path.ends_with("_test.go")
-                    && self.root.join(&file.file_path).parent() == Some(directory)
-            })
-            .filter_map(|file| self.go_package(&file.file_path))
-            .collect();
-        if packages.len() != 1 {
-            return None;
+    fn go_file_package_fast(&self, file: &ExtractedFile) -> Option<String> {
+        if let Some(ns) = file
+            .navigation
+            .as_ref()
+            .and_then(|nav| nav.implementations.as_ref())
+            .and_then(|imp| imp.units.first())
+            .map(|unit| unit.namespace.as_str())
+            .filter(|ns| !ns.is_empty())
+        {
+            return Some(ns.to_string());
         }
-        packages.into_iter().next()
+        self.go_package(&file.file_path)
+    }
+
+    fn go_directory_package(&self, directory: &Path) -> Option<String> {
+        if let Some(cached) = self.go_dir_packages.borrow().get(directory) {
+            return cached.clone();
+        }
+        let dir_files: Vec<&'a ExtractedFile> = {
+            let mut map = self.go_dir_files.borrow_mut();
+            let by_dir = map.get_or_insert_with(|| {
+                let mut grouped: HashMap<PathBuf, Vec<&'a ExtractedFile>> = HashMap::new();
+                for file in self.files {
+                    if file.file_path.ends_with(".go") && !file.file_path.ends_with("_test.go") {
+                        if let Some(parent) = self.root.join(&file.file_path).parent() {
+                            grouped.entry(parent.to_path_buf()).or_default().push(file);
+                        }
+                    }
+                }
+                grouped
+            });
+            by_dir.get(directory).cloned().unwrap_or_default()
+        };
+        let mut package: Option<String> = None;
+        for file in dir_files {
+            let Some(found) = self.go_file_package_fast(file) else {
+                continue;
+            };
+            match &package {
+                None => package = Some(found),
+                Some(prev) if prev != &found => {
+                    package = None;
+                    break;
+                }
+                Some(_) => {}
+            }
+        }
+        self.go_dir_packages
+            .borrow_mut()
+            .insert(directory.to_path_buf(), package.clone());
+        package
     }
 
     fn go_lookup_in_directory(
@@ -2460,10 +2505,16 @@ impl<'a> SourceResolver<'a> {
                         .and_then(|typ| text(typ, &source))
                         .map(str::to_string)
                         .or_else(|| {
-                            file.file_path
-                                .ends_with(".go")
-                                .then(|| self.go_binding_rhs_type(file, &source, node, name))
-                                .flatten()
+                            if !file.file_path.ends_with(".go") {
+                                return None;
+                            }
+                            let key = (file.file_path.clone(), node.start_byte(), name.to_string());
+                            if let Some(cached) = self.go_rhs_types.borrow().get(&key) {
+                                return cached.clone();
+                            }
+                            let resolved = self.go_binding_rhs_type(file, &source, node, name);
+                            self.go_rhs_types.borrow_mut().insert(key, resolved.clone());
+                            resolved
                         });
                     let inferred = binding.type_name.clone().or_else(|| {
                         binding
