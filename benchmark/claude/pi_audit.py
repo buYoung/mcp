@@ -316,9 +316,21 @@ def replay(path: Path) -> None:
         if "id" not in request:
             continue
         method = request["method"]
-        result = data["initialize"] if method == "initialize" else {"tools": data["tools"]} if method == "tools/list" else {
-            "resources": [], "prompts": [], "resourceTemplates": []}
-        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+        if method == "initialize":
+            payload = {"result": data["initialize"]}
+        elif method == "tools/list":
+            payload = {"result": {"tools": data["tools"]}}
+        elif method == "resources/list":
+            payload = {"result": {"resources": []}}
+        elif method == "resources/templates/list":
+            payload = {"result": {"resourceTemplates": []}}
+        elif method == "prompts/list":
+            payload = {"result": {"prompts": []}}
+        elif method == "ping":
+            payload = {"result": {}}
+        else:
+            payload = {"error": {"code": -32601, "message": "Method not found"}}
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], **payload}), flush=True)
 
 
 def capture(folder: Path, state: dict, spec: dict, prompt: str) -> dict:
