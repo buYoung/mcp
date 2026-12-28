@@ -692,14 +692,23 @@ def audit_index_paths(ident: str, state: dict, corpus: dict) -> dict:
         directory = source.parent / "index-audit"
         directory.mkdir(exist_ok=True)
         if ident == "codemap-search":
-            deps = Path(artifact["launch"][0]).parent / "deps"
-            libs = list(deps.glob("libtantivy-*.rlib"))
+            release_dir = Path(artifact["launch"][0]).parent
+            deps = release_dir / "deps"
+            libs = list(deps.glob("libtantivy-*.rlib")) if deps.is_dir() else []
+            dep_dirs = [deps, release_dir.parents[1] / "release/deps"] if deps.is_dir() else []
+            if not libs and (release_dir / "build").is_dir():
+                libs = list((release_dir / "build").glob("tantivy/*/out/libtantivy-*.rlib"))
+                dep_dirs = sorted({p.parent for root in (release_dir / "build", release_dir.parents[1] / "release/build")
+                                   if root.is_dir() for ext in ("*.rlib", "*.dylib", "*.a")
+                                   for p in root.glob(f"*/*/out/{ext}")})
             require(len(libs) == 1, "고정 Tantivy build library가 필요합니다")
             helper, binary = directory / "paths.rs", directory / "paths"
             helper.write_text(_TANTIVY_PATHS)
-            subprocess.run(["rustc", "--edition=2021", str(helper), "--extern", "tantivy=" + str(libs[0]),
-                            "-L", "dependency=" + str(deps), "-L", "dependency=" + str(deps.parents[2] / "release/deps"),
-                            "-o", str(binary)], check=True, capture_output=True, timeout=120)
+            cmd = ["rustc", "--edition=2021", str(helper), "--extern", "tantivy=" + str(libs[0])]
+            for dep_dir in dep_dirs:
+                cmd += ["-L", "dependency=" + str(dep_dir)]
+            cmd += ["-o", str(binary)]
+            subprocess.run(cmd, check=True, capture_output=True, timeout=120)
             indexes = [p.parent for p in (source / ".codemap").rglob("meta.json") if "schema" in read_json(p)]
             require(indexes, "committed Tantivy index 누락")
             for index in indexes:
