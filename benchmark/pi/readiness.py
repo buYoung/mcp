@@ -140,6 +140,7 @@ def assert_ready(ident: str, name: str, result: dict, state: dict | None = None)
                 check(isinstance(count, int) and not isinstance(count, bool) and count > 0, f"empty {metric}")
         elif name in {"search", "read"}:
             check(GO_FILE in value or TS_FILE in value, "neutral indexed source missing")
+            check("_Source routes are still being analyzed for this snapshot; retry shortly if needed._" not in value, "source routes still warming up")
     elif ident == "codegraph":
         check(re.search(r"Found [1-9]\d* symbols? across [1-9]\d* files?", value), "empty explore result")
         check("Source Code" in value, "live source missing")
@@ -180,8 +181,7 @@ def assert_ready(ident: str, name: str, result: dict, state: dict | None = None)
 def probes(state: dict, *, preparation=False) -> list[tuple[str, dict]]:
     ident, source = state["id"], state["source"]
     if ident == "codemap-search":
-        return [("search", {"query": GO_SYMBOL}), ("analyze", {"target": "index", "view": "summary"})] + (
-            [("read", {"file_path": TS_FILE})] if preparation else [])
+        return [("search", {"query": GO_SYMBOL}), ("analyze", {"target": "index", "view": "summary"}), ("read", {"file_path": TS_FILE, "include_seen": True})]
     if ident == "codegraph":
         return [("codegraph_explore", {"query": PROBE_QUERY, "projectPath": source})]
     if ident == "zvec-grep":
