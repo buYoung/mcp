@@ -251,7 +251,9 @@ def known_evidence(slot_id, flag):
             any(word in context for word in ('polling', '폴링'))
             or '간격' in context and any(word in context for word in ('Config/default', '화면'))):
         return POLL + SUFFIX
-    if text == '60초' and slot_id.startswith('alertmanager-config-autosync-') and 'PollInterval' in context:
+    if text == '60초' and slot_id.startswith('alertmanager-config-autosync-') and (
+            any(word in context for word in ('PollInterval', 'config_poll_interval', '폴링 주기'))
+            or '동기화 루프' in context and '기본 60초' in context):
         return AMPOLL + SUFFIX
     if text == '30초' and slot_id.startswith('git-sync-job-dispatch-') and 'timeout' in context and 'Jobs' in context:
         return JOBS + SUFFIX
