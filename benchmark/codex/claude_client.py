@@ -97,7 +97,7 @@ def capabilities(*, check_auth=True) -> dict:
     with tempfile.TemporaryDirectory(dir=CACHE, prefix="") as directory:
         env = {**environment(local=True), **private_environment(Path(directory) / "home")}
         version = subprocess.run([binary, "--version"], cwd=directory, env=env, capture_output=True, text=True, check=True, timeout=30).stdout.strip()
-        require(version == "2.1.332 (Claude Code)", "Claude Code pin mismatch")
+        require(version == "2.1.352 (Claude Code)", "Claude Code pin mismatch")
         help_text = subprocess.run([binary, "--help"], cwd=directory, env=env, capture_output=True, text=True, check=True, timeout=30).stdout
         if check_auth:
             require_operator_auth()
@@ -376,7 +376,7 @@ def _probe(value: dict, folder: Path, denied_paths: list[Path]) -> dict:
     from .settings import execution_settings
     folder.mkdir(parents=True, exist_ok=True)
     host = capabilities()
-    spec = execution_settings("claude-opus-5-5")
+    spec = execution_settings("claude-opus-5-6")
     spec["native_agent"] = value
     args, workspace, env = launch(folder, spec, None)
     args.append("--init-only")

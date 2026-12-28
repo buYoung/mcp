@@ -152,7 +152,7 @@ class CUIChecks(unittest.TestCase):
             cui.send("\r")
             self.assertEqual(cui.finish(), 0)
             self.assertEqual(cui.calls()[1]["request"], {"profile": routes.PROFILE, "targets": list(routes.ARM_IDS),
-                                                       "solver_model": "claude-opus-5-5"})
+                                                       "solver_model": "claude-opus-5-6"})
         self.exercise(run)
 
     def test_ctrl_c_before_preparation(self):

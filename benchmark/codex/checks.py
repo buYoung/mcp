@@ -25,7 +25,7 @@ import datetime, json, os, signal, sys, time, uuid
 from pathlib import Path
 args = sys.argv[1:]
 if args == ['--version']:
-    print('codex-cli 0.172.0'); sys.exit(0)
+    print('codex-cli 0.180.0'); sys.exit(0)
 if args == ['exec', '--help']:
     print('--ignore-user-config --ignore-rules --skip-git-repo-check --json --output-schema'); sys.exit(0)
 if args == ['login', 'status']: sys.exit(0)
@@ -91,7 +91,7 @@ def fixture_usage(input_tokens=100, output_tokens=20, cached_input_tokens=30):
 class BenchChecks(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.bin = self.root / "bin"
         self.bin.mkdir()
         codex = self.bin / "codex"
@@ -162,15 +162,15 @@ class BenchChecks(unittest.TestCase):
         from . import route_contract as routes
         profile = routes.load_profile()
         self.assertEqual(routes.solver_measurement_modes(), ("codemode",))
-        self.assertEqual(routes.solver_measurement_modes("claude-opus-5-5"), ("direct",))
-        self.assertEqual(len(routes.schedule("claude-opus-5-5")), 54)
+        self.assertEqual(routes.solver_measurement_modes("claude-opus-5-6"), ("direct",))
+        self.assertEqual(len(routes.schedule("claude-opus-5-6")), 54)
         self.assertEqual(len(routes.schedule()), 54)
         self.assertEqual([s["backend"] for s in profile["solver_choices"]], ["codex", "claude_code"])
         self.assertEqual(settings.execution_settings()["grader_backend"], "pi")
         self.assertTrue(all("-codemode-" in row["id"] for row in routes.schedule()))
         pins = routes.frozen_inputs()["lock"]
-        self.assertEqual(pins["revision"], 12)
-        self.assertEqual(pins["cli_toolchain"]["versions"], {"codex": "0.172.0", "claude_code": "2.1.332"})
+        self.assertEqual(pins["revision"], 13)
+        self.assertEqual(pins["cli_toolchain"]["versions"], {"codex": "0.180.0", "claude_code": "2.1.352"})
         self.assertIn("pi_toolchain", pins)
 
     def test_codex_solver_cannot_select_legacy_grader(self):
@@ -244,7 +244,7 @@ class BenchChecks(unittest.TestCase):
         self.assertIn('developer_instructions="MCP instructions: navigation\\n\\nRead source.\\n"', args)
         folder = self.root / "launch-a"; folder.mkdir()
         with patch("benchmark.codex.claude_client.executable", return_value="/usr/bin/false"), patch("benchmark.codex.claude_client.managed_policy", return_value={}):
-            args, cwd, env = claude_client.launch(folder, settings.execution_settings("claude-opus-5-5"), relay,
+            args, cwd, env = claude_client.launch(folder, settings.execution_settings("claude-opus-5-6"), relay,
                 server=server, local_endpoint="http://127.0.0.1:20752")
         self.assertEqual(args[args.index("--setting-sources") + 1], "")
         self.assertEqual(set(args[args.index("--tools") + 1].split(",")), set(claude_client.RESOURCE_TOOLS))
@@ -260,11 +260,11 @@ class BenchChecks(unittest.TestCase):
                 patch("benchmark.codex.claude_client.managed_policy", return_value={}), \
                 patch("benchmark.codex.claude_client.operator_token", return_value=(None, "missing")):
             with self.assertRaisesRegex(ContractError, "All Claude arms require"):
-                claude_client.launch(folder, settings.execution_settings("claude-opus-5-5"), relay, server=server)
+                claude_client.launch(folder, settings.execution_settings("claude-opus-5-6"), relay, server=server)
         with patch("benchmark.codex.claude_client.executable", return_value="/usr/bin/false"), \
                 patch("benchmark.codex.claude_client.managed_policy", return_value={}), \
                 patch("benchmark.codex.claude_client.operator_token", return_value=("fixture-value", "oauth_env")):
-            args, cwd, env = claude_client.launch(folder, settings.execution_settings("claude-opus-5-5"), relay, server=server)
+            args, cwd, env = claude_client.launch(folder, settings.execution_settings("claude-opus-5-6"), relay, server=server)
         self.assertEqual(env["HOME"], str(private_root(folder) / "home"))
         self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "fixture-value")
         self.assertNotIn("ANTHROPIC_BASE_URL", env)
@@ -813,7 +813,7 @@ assert.throws(() => tool.execute('id', {code:'invalid'}), /native parse error/);
         self.assertLess(result["elapsed_seconds"], 5)
 
     def test_explicit_settings_version_and_usage_reach_execution(self):
-        spec = settings.execution_settings("claude-opus-5-5")
+        spec = settings.execution_settings("claude-opus-5-6")
         spec["preparation_only"] = False
         spec["grader_timeout_seconds"] = 3
         cli = self.root / "fake_pi.py"

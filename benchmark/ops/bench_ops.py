@@ -36,15 +36,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path('/Volumes/Samsung_990_PRO')
+ROOT = Path(os.environ.get('BENCH_ROOT', '/Volumes/Samsung_990_PRO'))
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / 'benchmark/results'
 CLIENT_POINTERS = {
-    'pi': {'gpt-6.2-sol': '07-readiness.json', 'claude-opus-5-5': '07-readiness-claude-opus-5-5.json'},
+    'pi': {'gpt-6.2-sol': '07-readiness.json', 'claude-opus-5-6': '07-readiness-claude-opus-5-6.json'},
     'codex': {'gpt-6.2-sol': '07-readiness.json'},
-    'claude': {'claude-opus-5-5': '07-readiness.json'},
+    'claude': {'claude-opus-5-6': '07-readiness.json'},
 }
-POINTERS = {'gpt-6.2-sol': '07-readiness.json', 'claude-opus-5-5': '07-readiness-claude-opus-5-5.json'}
+POINTERS = {'gpt-6.2-sol': '07-readiness.json', 'claude-opus-5-6': '07-readiness-claude-opus-5-6.json'}
 TARGET_EVIDENCE = {'grafana': ('evidence', 'Grafana v6'), 'zed': ('evidence-zed', 'Zed v1')}
 SUBJECT = 'codemap-search'
 BASELINE = 'rg'
