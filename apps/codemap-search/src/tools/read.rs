@@ -381,10 +381,18 @@ fn read_file_impl(args: &Value, should_capture_bodies: bool) -> Result<LiveOutpu
                 // larger client cap, reserve the standard trailer ceiling up front.
                 let trailer_reserve = match options.view {
                     super::live_options::LiveView::Full => {
-                        if session_cap.is_some() { 1_800 } else { 8_192 }
+                        if session_cap.is_some() {
+                            1_800
+                        } else {
+                            8_192
+                        }
                     }
                     super::live_options::LiveView::Source => {
-                        if session_cap.is_some() { 0 } else { 4_800 }
+                        if session_cap.is_some() {
+                            0
+                        } else {
+                            4_800
+                        }
                     }
                     super::live_options::LiveView::SourceGrouped => 200,
                     _ => 0,

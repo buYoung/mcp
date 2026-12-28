@@ -88,9 +88,7 @@ impl<'a> SourceResolver<'a> {
                 } else {
                     name
                 };
-                if target_name.kind() != "identifier"
-                    || text(target_name, &source)? != call.name
-                {
+                if target_name.kind() != "identifier" || text(target_name, &source)? != call.name {
                     return None;
                 }
                 let scope = qualified.child_by_field_name("scope")?;

@@ -107,7 +107,8 @@ pub(super) fn compute_with_resolver(
     let resolver = SourceResolver::with_lookup(&files, &root, snapshot.call_lookup())
         .with_implementations(snapshot.implementations());
     compute_with_context(
-        anchor, start, end, byte_cap, &root, &filter, &snapshot, &files, &resolver, None, prechecked,
+        anchor, start, end, byte_cap, &root, &filter, &snapshot, &files, &resolver, None,
+        prechecked,
     )
 }
 
@@ -136,13 +137,10 @@ fn compute_with_context<'a>(
     // Stale or unindexed files would point at the wrong declarations.
     let is_unavailable = match prechecked {
         Some(checked) => checked.reason.is_some(),
-        None => super::diagnostics::unavailable(
-            Some(file),
-            anchor,
-            root,
-            snapshot.flows().digest(path),
-        )
-        .is_some(),
+        None => {
+            super::diagnostics::unavailable(Some(file), anchor, root, snapshot.flows().digest(path))
+                .is_some()
+        }
     };
     if is_unavailable {
         return None;

@@ -1179,9 +1179,13 @@ impl<'a> SourceResolver<'a> {
             return false;
         };
         // JavaScript and Lua allow calling any function with extra or omitted arguments at runtime.
-        if matches!(caller_lang, "javascript" | "vue" | "astro" | "svelte" | "lua")
-            || matches!(target_lang, "javascript" | "vue" | "astro" | "svelte" | "lua")
-        {
+        if matches!(
+            caller_lang,
+            "javascript" | "vue" | "astro" | "svelte" | "lua"
+        ) || matches!(
+            target_lang,
+            "javascript" | "vue" | "astro" | "svelte" | "lua"
+        ) {
             return false;
         }
         let Some(arg_count) = fixed_call_argument_count(source, at) else {
@@ -1486,7 +1490,9 @@ impl<'a> SourceResolver<'a> {
         }
         if language == "lua" {
             if let Some(receiver) = call.receiver.as_deref() {
-                if let Some(target) = self.lua_same_file_table_call(file, call, &source, at, receiver) {
+                if let Some(target) =
+                    self.lua_same_file_table_call(file, call, &source, at, receiver)
+                {
                     return Some(target);
                 }
             }

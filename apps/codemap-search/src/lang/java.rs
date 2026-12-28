@@ -46,7 +46,10 @@ fn get_java_static_collection_query() -> &'static Query {
 /// (Java defaults to package-private, so visibility must be explicit.)
 fn java_is_interface_member(mut node: Node) -> bool {
     while let Some(parent) = node.parent() {
-        if matches!(parent.kind(), "interface_declaration" | "annotation_type_declaration") {
+        if matches!(
+            parent.kind(),
+            "interface_declaration" | "annotation_type_declaration"
+        ) {
             return true;
         }
         if matches!(

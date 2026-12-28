@@ -24,7 +24,8 @@ const TRAILER_TIME_BUDGET: Duration = Duration::from_millis(150);
 const UBIQUITOUS_CALLEE_MIN_FILES: usize = 40;
 const UBIQUITOUS_CALLEE_PCT: usize = 3;
 pub(crate) const HEADER: &str = "[Outside callees]";
-const PARTIAL_LINE: &str = "\n- callee lookup stopped at the time limit; narrow the read range if needed";
+const PARTIAL_LINE: &str =
+    "\n- callee lookup stopped at the time limit; narrow the read range if needed";
 
 fn is_ubiquitous_cross_file_callee(effective_fan_in: usize, lang_files: usize) -> bool {
     let threshold = (lang_files * UBIQUITOUS_CALLEE_PCT / 100).max(UBIQUITOUS_CALLEE_MIN_FILES);
@@ -149,7 +150,9 @@ fn trailer_in_context<'a>(
                 && !filter.is_excluded(path, &symbol.range)
         })
         .collect();
-    let skipped_functions = matching_functions.len().saturating_sub(FUNCTION_LOOKUP_LIMIT);
+    let skipped_functions = matching_functions
+        .len()
+        .saturating_sub(FUNCTION_LOOKUP_LIMIT);
     let functions: Vec<&ExtractedSymbol> = matching_functions
         .into_iter()
         .take(FUNCTION_LOOKUP_LIMIT)

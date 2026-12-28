@@ -1619,10 +1619,8 @@ impl<'a> SourceResolver<'a> {
                                     == Some(import.local_name.as_str())
                         })
                         .filter_map(|import| {
-                            let dir = self.go_import_directory(
-                                &file.file_path,
-                                import.source.as_deref()?,
-                            )?;
+                            let dir = self
+                                .go_import_directory(&file.file_path, import.source.as_deref()?)?;
                             (self.go_directory_package(&dir).as_deref() == Some(alias))
                                 .then_some(dir)
                         })
@@ -2248,7 +2246,10 @@ impl<'a> SourceResolver<'a> {
             function.kind(),
             "generic_function" | "parenthesized_expression"
         ) || (file.file_path.ends_with(".go")
-            && matches!(function.kind(), "index_expression" | "index_list_expression"))
+            && matches!(
+                function.kind(),
+                "index_expression" | "index_list_expression"
+            ))
         {
             function = function
                 .child_by_field_name("function")
@@ -2619,9 +2620,8 @@ impl<'a> SourceResolver<'a> {
             }
             "var_spec" => {
                 let mut cursor = decl.walk();
-                let lhs_nodes: Vec<Node> = decl
-                    .children_by_field_name("name", &mut cursor)
-                    .collect();
+                let lhs_nodes: Vec<Node> =
+                    decl.children_by_field_name("name", &mut cursor).collect();
                 let idx = lhs_nodes
                     .iter()
                     .position(|child| text(*child, source) == Some(name))?;
@@ -2693,7 +2693,10 @@ impl<'a> SourceResolver<'a> {
                 let target = self.go_lookup(file, &call_range, func_text, "call", 0)?;
                 let target_source = self.source(&target.file.file_path)?;
                 let target_node = node_at(&target_source, &target.symbol.range)?;
-                if !matches!(target_node.kind(), "function_declaration" | "method_declaration") {
+                if !matches!(
+                    target_node.kind(),
+                    "function_declaration" | "method_declaration"
+                ) {
                     return None;
                 }
                 let result = target_node.child_by_field_name("result")?;

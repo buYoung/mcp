@@ -254,7 +254,8 @@ impl<'a> SourceResolver<'a> {
                     let binding = nearest_binding(&source, at, receiver)?;
                     let encloses_import = binding.range.start_line <= import.range.start_line
                         && import.range.end_line <= binding.range.end_line;
-                    let import_encloses_binding = import.range.start_line <= binding.range.start_line
+                    let import_encloses_binding = import.range.start_line
+                        <= binding.range.start_line
                         && binding.range.end_line <= import.range.end_line;
                     if !(encloses_import || import_encloses_binding) {
                         return None;

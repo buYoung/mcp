@@ -304,14 +304,13 @@ fn precise_navigation_callers(
         });
     }
     let is_rust_target = target_file_path.ends_with(".rs");
-    let is_script_target = crate::lang::spec_for_path(Path::new(target_file_path)).is_some_and(
-        |spec| {
+    let is_script_target =
+        crate::lang::spec_for_path(Path::new(target_file_path)).is_some_and(|spec| {
             matches!(
                 spec.language_name(),
                 "typescript" | "javascript" | "vue" | "astro" | "svelte"
             )
-        },
-    );
+        });
     let rust_crate_local = is_rust_target
         && rust_crates.is_some()
         && resolver.is_rust_crate_local_symbol(target_file_path, target);

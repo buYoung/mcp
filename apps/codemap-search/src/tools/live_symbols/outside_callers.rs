@@ -157,7 +157,9 @@ fn trailer_in_context<'a>(
                 && !filter.is_excluded(path, &symbol.range)
         })
         .collect();
-    let skipped_functions = matching_functions.len().saturating_sub(FUNCTION_LOOKUP_LIMIT);
+    let skipped_functions = matching_functions
+        .len()
+        .saturating_sub(FUNCTION_LOOKUP_LIMIT);
     let functions: Vec<_> = matching_functions
         .into_iter()
         .take(FUNCTION_LOOKUP_LIMIT)

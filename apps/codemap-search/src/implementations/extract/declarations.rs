@@ -654,7 +654,11 @@ pub(super) fn method(
             }
             if matches!(
                 child_node.kind(),
-                "user_type" | "nullable_type" | "non_nullable_type" | "function_type" | "parenthesized_type"
+                "user_type"
+                    | "nullable_type"
+                    | "non_nullable_type"
+                    | "function_type"
+                    | "parenthesized_type"
             ) {
                 return_type = compact(text(child_node, source))
                     .trim_start_matches(':')

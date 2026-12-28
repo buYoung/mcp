@@ -99,15 +99,11 @@ pub(super) fn compute_with_context(
         if ctx.filter.is_file_excluded(path) {
             return None;
         }
-        let file_index = ctx
-            .snapshot
-            .call_lookup()
-            .file_index(path)
-            .or_else(|| {
-                ctx.files
-                    .binary_search_by(|file| file.file_path.as_str().cmp(path))
-                    .ok()
-            })?;
+        let file_index = ctx.snapshot.call_lookup().file_index(path).or_else(|| {
+            ctx.files
+                .binary_search_by(|file| file.file_path.as_str().cmp(path))
+                .ok()
+        })?;
         let file = &ctx.files[file_index];
         let is_unavailable = match prechecked {
             Some(checked) => checked.reason.is_some(),

@@ -127,9 +127,9 @@ impl<'a> SourceResolver<'a> {
     ) -> Option<Target<'a>> {
         let field = call.receiver.as_deref()?.strip_prefix("this.")?;
         if field.is_empty()
-            || !field
-                .chars()
-                .all(|character| character.is_alphanumeric() || matches!(character, '_' | '$' | '#'))
+            || !field.chars().all(|character| {
+                character.is_alphanumeric() || matches!(character, '_' | '$' | '#')
+            })
         {
             return None;
         }

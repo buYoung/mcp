@@ -37,20 +37,8 @@ const TEST_PATH_SCORE_WEIGHT: f32 = 0.3;
 /// does not ask for tests. Evaluated as O(1) TermQueries on `file_path_parts_field` instead of
 /// a large FST RegexQuery over `file_path_field`.
 const TEST_PATH_TERMS: &[&str] = &[
-    "test",
-    "tests",
-    "testing",
-    "bench",
-    "benches",
-    "mock",
-    "mocks",
-    "fixture",
-    "fixtures",
-    "testdata",
-    "e2e",
-    "spec",
-    "specs",
-    "stories",
+    "test", "tests", "testing", "bench", "benches", "mock", "mocks", "fixture", "fixtures",
+    "testdata", "e2e", "spec", "specs", "stories",
 ];
 /// Post-rank multiplier for files under `examples/` or `example/` directories unless the query
 /// explicitly requests an example or targets the example's path or symbol directly.

@@ -3,7 +3,10 @@ use std::sync::OnceLock;
 
 use tree_sitter::{Language, Node, Query};
 
-use super::{generic_find_owner, has_annotation, is_inside_function, path_indicates_test, LanguageSpec, NameDecision};
+use super::{
+    generic_find_owner, has_annotation, is_inside_function, path_indicates_test, LanguageSpec,
+    NameDecision,
+};
 use crate::parser::{CodeRange, ImportEntry, ImportKind};
 
 const QUERY_STR: &str = concat!(
@@ -53,7 +56,11 @@ fn declaration_header<'a>(node: Node<'_>, source: &'a [u8]) -> &'a str {
             let found = node.named_children(&mut cursor).find(|c| {
                 matches!(
                     c.kind(),
-                    "function_body" | "class_body" | "enum_class_body" | "protocol_body" | "computed_property"
+                    "function_body"
+                        | "class_body"
+                        | "enum_class_body"
+                        | "protocol_body"
+                        | "computed_property"
                 )
             });
             found

@@ -35,8 +35,11 @@ fn lua_require_lhs_alias(call_node: Node<'_>, source: &[u8]) -> Option<String> {
     if expr_list.kind() != "expression_list" {
         return None;
     }
-    let expr_idx = (0..expr_list.named_child_count())
-        .find(|&idx| expr_list.named_child(idx as u32).is_some_and(|c| c.id() == call_node.id()))?;
+    let expr_idx = (0..expr_list.named_child_count()).find(|&idx| {
+        expr_list
+            .named_child(idx as u32)
+            .is_some_and(|c| c.id() == call_node.id())
+    })?;
     let assignment = expr_list.parent()?;
     if assignment.kind() != "assignment_statement" {
         return None;

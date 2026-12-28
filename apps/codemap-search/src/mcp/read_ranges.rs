@@ -149,13 +149,7 @@ impl McpServer {
                 if is_session_capped && index > 0 && remaining_room >= 2_400 {
                     let retry_checkpoint = self.source_history.pending_checkpoint();
                     let (clipped_response, clipped_files) = self
-                        .read_range_item(
-                            arguments,
-                            range,
-                            &config,
-                            deadline,
-                            Some(remaining_room),
-                        )
+                        .read_range_item(arguments, range, &config, deadline, Some(remaining_room))
                         .await;
                     let clipped_body = clipped_response["content"][0]["text"]
                         .as_str()
