@@ -165,7 +165,8 @@ def declared_tool_names(body: dict) -> set[str]:
 
 
 def audit_codemode_catalog(body: dict, allowed: set[str], *, product: bool) -> dict:
-    system_sections = [m.group(1) for _, s in strings(body.get("instructions", body.get("system", "")))
+    system_payload = [body.get("instructions", body.get("system", "")), *[item for item in body.get("input", body.get("messages", [])) if item.get("type") != "additional_tools" and item.get("role") in {"system", "developer"}]]
+    system_sections = [m.group(1) for _, s in strings(system_payload)
                        for m in re.finditer(r"<codemode>(.*?)</codemode>", s, flags=re.DOTALL)]
     if system_sections:
         text = "\n".join(system_sections)
