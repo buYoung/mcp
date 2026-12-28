@@ -27,32 +27,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-thread_local! {
-    static TRAILER_BUDGET_OVERRIDE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-pub(crate) struct TrailerBudgetScope {
-    previous: Option<usize>,
-    same_thread: std::marker::PhantomData<std::rc::Rc<()>>,
-}
-
-pub(crate) fn pin_trailer_budget_override(cap: Option<usize>) -> TrailerBudgetScope {
-    TrailerBudgetScope {
-        previous: TRAILER_BUDGET_OVERRIDE.with(|slot| slot.replace(cap)),
-        same_thread: std::marker::PhantomData,
-    }
-}
-
-impl Drop for TrailerBudgetScope {
-    fn drop(&mut self) {
-        TRAILER_BUDGET_OVERRIDE.with(|slot| slot.set(self.previous));
-    }
-}
-
-fn trailer_budget_override() -> Option<usize> {
-    TRAILER_BUDGET_OVERRIDE.with(|slot| slot.get())
-}
-
 /// Upper bound on reusing a thread-local warm `SourceResolver` across consecutive trailer lookups
 /// for the exact same snapshot generation, workspace root, and config stamp.
 const RESOLVER_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -762,11 +736,7 @@ fn render(
         const STANDARD_CAPS: [usize; 5] = [1_536, 1_024, 1_024, 1_536, 1_536];
         const STANDARD_TRAILER_BUDGET: usize = 4_608;
         let room = output_byte_cap.map_or(usize::MAX, |cap| cap.saturating_sub(text.len()));
-        let max_trailer_budget = trailer_budget_override()
-            .map_or(STANDARD_TRAILER_BUDGET, |override_cap| {
-                override_cap.min(STANDARD_TRAILER_BUDGET)
-            });
-        let budget = room.min(max_trailer_budget);
+        let budget = room.min(STANDARD_TRAILER_BUDGET);
         for trailer in collect_fair_trailers(engine, &output, STANDARD_CAPS, budget) {
             if output_byte_cap.is_none_or(|cap| text.len().saturating_add(1 + trailer.len()) <= cap)
             {

@@ -404,20 +404,14 @@ fn format_target_rows(
     rows
 }
 
-fn unchecked_functions_line(count: usize) -> String {
-    format!("\n- {count} more function(s) in window not checked (narrow read range)")
-}
-
 fn render_rows(
     rows: &[String],
     is_partial: bool,
-    skipped_functions: usize,
+    _skipped_functions: usize,
     byte_cap: usize,
 ) -> Option<String> {
-    let unchecked_note = (skipped_functions > 0).then(|| unchecked_functions_line(skipped_functions));
     let reserve = omission_line(FUNCTION_LOOKUP_LIMIT).len()
-        + if is_partial { PARTIAL_LINE.len() } else { 0 }
-        + unchecked_note.as_ref().map_or(0, String::len);
+        + if is_partial { PARTIAL_LINE.len() } else { 0 };
     let mut text = String::from(HEADER);
     let mut omitted_functions = 0;
     for line in rows {
@@ -433,11 +427,6 @@ fn render_rows(
     }
     if omitted_functions > 0 {
         text.push_str(&omission_line(omitted_functions));
-    }
-    if let Some(note) = unchecked_note {
-        if text.len() + note.len() <= byte_cap {
-            text.push_str(&note);
-        }
     }
     if is_partial {
         text.push_str(PARTIAL_LINE);

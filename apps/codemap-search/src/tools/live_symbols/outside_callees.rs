@@ -260,14 +260,10 @@ fn trailer_in_context<'a>(
 fn render_rows(
     rows: &[String],
     is_partial: bool,
-    skipped_functions: usize,
+    _skipped_functions: usize,
     byte_cap: usize,
 ) -> Option<String> {
     let partial_reserve = if is_partial { PARTIAL_LINE.len() } else { 0 };
-    let unchecked_note = (skipped_functions > 0).then(|| {
-        format!("\n- {skipped_functions} more function(s) in window not checked (narrow read range)")
-    });
-    let unchecked_reserve = unchecked_note.as_ref().map_or(0, String::len);
     let mut text = String::from(HEADER);
     let mut emitted = 0usize;
     let total_rows = rows.len();
@@ -275,7 +271,6 @@ fn render_rows(
         let remaining = total_rows - idx;
         let more_note = format!("\n- +{remaining} more function(s) with outside calls");
         let reserve = partial_reserve
-            + unchecked_reserve
             + if idx + 1 < total_rows {
                 more_note.len()
             } else {
@@ -303,11 +298,6 @@ fn render_rows(
             return Some(text);
         }
         return None;
-    }
-    if let Some(note) = unchecked_note {
-        if text.len() + note.len() + partial_reserve <= byte_cap {
-            text.push_str(&note);
-        }
     }
     if is_partial && text.len() + PARTIAL_LINE.len() <= byte_cap {
         text.push_str(PARTIAL_LINE);

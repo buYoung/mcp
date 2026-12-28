@@ -154,10 +154,7 @@ impl LanguageSpec for KotlinSpec {
         _asm_meta_kind_text: &Option<String>,
     ) -> Option<NameDecision> {
         if capture_name == "symbol.property"
-            && is_inside_function(
-                node,
-                &["function_declaration", "anonymous_function", "lambda_literal"],
-            )
+            && is_inside_function(node, &["function_declaration", "anonymous_function"])
         {
             return Some(NameDecision::Skip);
         }

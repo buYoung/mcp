@@ -848,15 +848,11 @@ fn format_declaration_rows(
 fn render_rows(
     rows: &[String],
     is_partial: bool,
-    skipped_declarations: usize,
+    _skipped_declarations: usize,
     byte_cap: usize,
 ) -> Option<String> {
-    let unchecked_note = (skipped_declarations > 0).then(|| {
-        format!("\n- {skipped_declarations} more declaration(s) in window not checked (narrow read range)")
-    });
-    let reserve = omission_line(DECLARATION_LIMIT).len()
-        + if is_partial { PARTIAL_LINE.len() } else { 0 }
-        + unchecked_note.as_ref().map_or(0, String::len);
+    let reserve =
+        omission_line(DECLARATION_LIMIT).len() + if is_partial { PARTIAL_LINE.len() } else { 0 };
     let mut text = String::from(HEADER);
     let mut omitted = 0;
     for line in rows {
@@ -872,11 +868,6 @@ fn render_rows(
     }
     if omitted > 0 {
         text.push_str(&omission_line(omitted));
-    }
-    if let Some(note) = unchecked_note {
-        if text.len() + note.len() <= byte_cap {
-            text.push_str(&note);
-        }
     }
     if is_partial {
         text.push_str(PARTIAL_LINE);

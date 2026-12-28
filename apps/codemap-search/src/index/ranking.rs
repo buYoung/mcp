@@ -164,29 +164,17 @@ fn is_common_exact_name(name: &str, name_frequency: usize) -> bool {
         || (crate::parser::split_identifier(name).len() <= 1 && name_frequency >= 3)
 }
 
-fn identifier_matches_term(ident: &str, term: &str) -> bool {
-    if ident.eq_ignore_ascii_case(term) {
-        return true;
-    }
-    let allow_prefix = term.len() >= 4;
-    crate::parser::split_identifier(ident)
-        .iter()
-        .any(|sub| sub == term || (allow_prefix && sub.starts_with(term)))
-}
-
 fn term_hits_owner(sym: &ExtractedSymbol, term: &str) -> bool {
-    sym.owner
-        .as_ref()
-        .is_some_and(|owner| identifier_matches_term(owner, term))
+    sym.owner.as_ref().is_some_and(|owner| {
+        owner.to_lowercase().contains(term)
+            || crate::parser::split_identifier(owner)
+                .iter()
+                .any(|t| t.contains(term))
+    })
 }
 
 fn term_hits_path(path: &str, term: &str) -> bool {
-    if term.contains('/') || term.contains('.') {
-        return path.to_lowercase().contains(term);
-    }
-    path.split(['/', '\\', '.'])
-        .filter(|segment| !segment.is_empty())
-        .any(|segment| identifier_matches_term(segment, term))
+    path.to_lowercase().contains(term)
 }
 
 fn owner_query_match(sym: &ExtractedSymbol, query: &QueryTokens) -> bool {
@@ -267,7 +255,16 @@ fn exact_boost_eligible(
 /// "StorageFactory get" actually SELECTS the owned `get` symbol for the detail snippet,
 /// matching the index-side owner tokens added to the symbol field.
 fn term_hits_symbol_name(sym: &ExtractedSymbol, term: &str) -> bool {
-    identifier_matches_term(&sym.name, term) || term_hits_owner(sym, term)
+    sym.name.to_lowercase().contains(term)
+        || crate::parser::split_identifier(&sym.name)
+            .iter()
+            .any(|t| t.contains(term))
+        || sym.owner.as_ref().is_some_and(|owner| {
+            owner.to_lowercase().contains(term)
+                || crate::parser::split_identifier(owner)
+                    .iter()
+                    .any(|t| t.contains(term))
+        })
 }
 
 /// Minimum matched-term count for the partial-coverage promotion: half the query terms,
@@ -685,32 +682,19 @@ fn production_query_token_coverage(
     let full_path = root.join(file_path);
     let mut bytes = std::fs::read(&full_path).ok()?;
     filter.mask_source(file_path, &mut bytes);
-    let masked = String::from_utf8_lossy(&bytes);
-    let masked_tokens: HashSet<String> = masked
-        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
-        .filter(|word| !word.is_empty())
-        .flat_map(|word| {
-            let mut parts = crate::parser::split_identifier(word);
-            let lower = word.to_ascii_lowercase();
-            if parts.len() != 1 || parts[0] != lower {
-                parts.push(lower);
-            }
-            parts
-        })
-        .collect();
+    let masked_lower = String::from_utf8_lossy(&bytes).to_lowercase();
     let rel_path = Path::new(file_path)
         .strip_prefix(root)
         .ok()
         .and_then(Path::to_str)
         .unwrap_or(file_path);
+    let path_lower = rel_path.to_lowercase();
     let covered = query
         .tokens()
         .iter()
         .filter(|token| {
             let term = (*token).as_str();
-            term_hits_path(rel_path, term)
-                || masked_tokens.contains(term)
-                || (term.len() >= 4 && masked_tokens.iter().any(|tok| tok.starts_with(term)))
+            path_lower.contains(term) || masked_lower.contains(term)
         })
         .count();
     Some(covered)

@@ -27,9 +27,7 @@ const TRAILER_TIME_BUDGET: Duration = Duration::from_millis(100);
 const MAX_KEY_LINE_BYTES: usize = 320;
 const MAX_KEY_LINE_BYTES_WITH_SNIPPET: usize = 460;
 /// Live 1-line snippet caps for top rare / cross-language keys.
-const MAX_SNIPPETS_PER_TRAILER: usize = 3;
-/// Max noisy same-language keys (>= 4 outside files) shown per trailer.
-const MAX_TIER3_KEYS: usize = 2;
+const MAX_SNIPPETS_PER_TRAILER: usize = 5;
 const MAX_SNIPPET_CHARS: usize = 96;
 pub(crate) const HEADER: &str = "[Shared keys]";
 
@@ -307,10 +305,9 @@ fn window_keys(
             key.is_literal |= is_literal;
             continue;
         }
-        // Filter out non-shared and ultra-common keys before applying WINDOW_KEY_LIMIT
-        // so common literals early in a file cannot evict rare cross-file keys later on.
-        let total_sites = lookup.sites(&text).len();
-        if total_sites <= 1 || total_sites > COMMON_KEY_FILE_LIMIT * 8 {
+        // Filter out strictly single-site (non-shared) literals before WINDOW_KEY_LIMIT
+        // without dropping potentially relevant cross-file keys.
+        if lookup.sites(&text).len() <= 1 {
             continue;
         }
         if keys.len() < WINDOW_KEY_LIMIT {
@@ -521,14 +518,9 @@ fn trailer_text(
     ranked.sort_by_key(|(tier, outside_count, order, _)| (*tier, *outside_count, *order));
     let mut text = String::from(HEADER);
     let mut omitted = 0;
-    let mut tier3_emitted = 0usize;
     let mut snippets_left = MAX_SNIPPETS_PER_TRAILER;
     let mut file_cache: HashMap<String, Option<String>> = HashMap::new();
     for (tier, _, _, key) in &ranked {
-        if *tier == 3 && tier3_emitted >= MAX_TIER3_KEYS {
-            omitted += 1;
-            continue;
-        }
         if omitted > 0 {
             omitted += 1;
             continue;
@@ -556,16 +548,10 @@ fn trailer_text(
                 continue;
             }
             text.push_str(&compact_line);
-            if *tier == 3 {
-                tier3_emitted += 1;
-            }
             continue;
         }
         snippets_left = snippets_left.saturating_sub(snippets_used);
         text.push_str(&line);
-        if *tier == 3 {
-            tier3_emitted += 1;
-        }
     }
     if text.len() == HEADER.len() {
         return None;
