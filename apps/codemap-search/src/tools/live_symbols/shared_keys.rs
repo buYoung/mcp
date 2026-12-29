@@ -76,11 +76,13 @@ struct KeyUse {
 }
 
 /// The trailer for a read window, within `byte_cap` bytes and never above [`TRAILER_BYTE_CAP`].
-pub(super) fn trailer(
+pub(super) fn compute_with_context(
     engine: &EngineSupervisor,
     output: &LiveOutput,
     byte_cap: usize,
-) -> Option<String> {
+    shared: Option<&super::SharedTrailerContext<'_, '_>>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
+) -> Option<super::ComputedTrailer> {
     let byte_cap = byte_cap.min(TRAILER_BYTE_CAP);
     if !output.should_list_outside_callers || byte_cap < HEADER.len() + 64 {
         return None;
@@ -92,8 +94,52 @@ pub(super) fn trailer(
     if engine.is_warming() || engine.is_dead() || engine.last_error().is_some() {
         return None;
     }
-    let root = crate::workspace::root_dir().ok()?;
     let path = anchor.file_path.as_str();
+    if let Some(ctx) = shared {
+        if ctx.filter.is_file_excluded(path) {
+            return None;
+        }
+        let file_index = ctx.snapshot.call_lookup().file_index(path).or_else(|| {
+            ctx.files
+                .binary_search_by(|file| file.file_path.as_str().cmp(path))
+                .ok()
+        })?;
+        let file = &ctx.files[file_index];
+        let is_unavailable = match prechecked {
+            Some(checked) => checked.reason.is_some(),
+            None => super::diagnostics::unavailable(
+                Some(file),
+                anchor,
+                ctx.root,
+                ctx.snapshot.flows().digest(path),
+            )
+            .is_some(),
+        };
+        if is_unavailable {
+            return None;
+        }
+        let owned_source;
+        let source = match prechecked.and_then(|c| c.source_bytes.as_deref()) {
+            Some(bytes) => std::str::from_utf8(bytes).ok()?,
+            None => {
+                owned_source = std::fs::read_to_string(ctx.root.join(path)).ok()?;
+                owned_source.as_str()
+            }
+        };
+        return trailer_in_root(
+            ctx.root,
+            ctx.files,
+            ctx.snapshot.shared_key_lookup(),
+            ctx.filter,
+            file_index,
+            source,
+            start,
+            end,
+            byte_cap,
+        )
+        .map(super::ComputedTrailer::fixed);
+    }
+    let root = crate::workspace::root_dir().ok()?;
     let filter = crate::callers::test_code::TestCodeFilter::from_config(&root);
     if filter.is_file_excluded(path) {
         return None;
@@ -104,7 +150,6 @@ pub(super) fn trailer(
         .binary_search_by(|file| file.file_path.as_str().cmp(path))
         .ok()?;
     let file = &files[file_index];
-    // Stale or unindexed files would point at the wrong lines.
     if super::diagnostics::unavailable(Some(file), anchor, &root, snapshot.flows().digest(path))
         .is_some()
     {
@@ -122,6 +167,7 @@ pub(super) fn trailer(
         end,
         byte_cap,
     )
+    .map(super::ComputedTrailer::fixed)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -139,7 +185,7 @@ fn trailer_in_root(
     let file = &files[file_index];
     let path = file.file_path.as_str();
     let lines: Vec<&str> = source.lines().collect();
-    let mut keys = window_keys(file, &lines, start, end, filter);
+    let mut keys = window_keys(file, &lines, start, end, filter, lookup);
     if keys.is_empty() {
         return None;
     }
@@ -220,6 +266,7 @@ fn window_keys(
     start: usize,
     end: usize,
     filter: &crate::callers::test_code::TestCodeFilter,
+    lookup: &SharedKeyLookup,
 ) -> Vec<KeyUse> {
     let mut found: Vec<(usize, String, bool)> = file
         .literals
@@ -252,7 +299,14 @@ fn window_keys(
     for (_, text, is_literal) in found {
         if let Some(key) = keys.iter_mut().find(|key| key.text == text) {
             key.is_literal |= is_literal;
-        } else if keys.len() < WINDOW_KEY_LIMIT {
+            continue;
+        }
+        // Filter out strictly single-site (non-shared) literals before WINDOW_KEY_LIMIT
+        // without dropping potentially relevant cross-file keys.
+        if lookup.sites(&text).len() <= 1 {
+            continue;
+        }
+        if keys.len() < WINDOW_KEY_LIMIT {
             keys.push(KeyUse {
                 text,
                 is_literal,

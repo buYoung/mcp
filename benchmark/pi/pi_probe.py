@@ -20,7 +20,9 @@ def implementation_hashes() -> dict:
 def tool_list_observer(tools: dict, root: Path) -> Path:
     """Record the SDK MCP response unchanged; observe only tools/list, never requests or env."""
     path = root / "observe-tool-list.mjs"
-    protocol = Path(tools["pi_cli"]).parents[3] / "@modelcontextprotocol/sdk/dist/esm/shared/protocol.js"
+    modules = Path(tools["pi_cli"]).parents[3]
+    nested = modules / "@buyong/pi-claude-bridge/node_modules/@modelcontextprotocol/sdk/dist/esm/shared/protocol.js"
+    protocol = nested if nested.is_file() else modules / "@modelcontextprotocol/sdk/dist/esm/shared/protocol.js"
     path.write_text('import {Protocol} from ' + json.dumps(str(protocol)) + ';\n' + '''
 import {appendFileSync} from 'node:fs';
 const original = Protocol.prototype.setRequestHandler;
@@ -59,8 +61,12 @@ def description_delivery(body: dict, full_tools: dict) -> dict:
         actual = tool.get("description", "")
         truncated = actual.endswith(NATIVE_DESCRIPTION_MARKER)
         prefix = actual[:-len(NATIVE_DESCRIPTION_MARKER)] if truncated else actual
-        exact = isinstance(original, str) and (original.startswith(prefix) and len(prefix) < len(original)
-                                              if truncated else actual == original)
+        normalized = original.replace("…", "...") if isinstance(original, str) else None
+        exact = isinstance(original, str) and (
+            (original.startswith(prefix) and len(prefix) < len(original))
+            or (normalized.startswith(prefix) and len(prefix) < len(normalized))
+            if truncated else actual in {original, normalized}
+        )
         if not exact:
             violations.append({"name": name, "kind": "unproven_tool_description_change"})
         size = lambda value: len(value.encode("utf-16-le", "surrogatepass")) // 2 if isinstance(value, str) else None
@@ -106,7 +112,7 @@ def run_behavior_probe(tools: dict, modules: Path, root: Path, *, port: int = 0,
                      "relay_settings": {"arm": arm, "source": str(source), "rg_binary": str(native_fixture),
                                         "fd_binary": str(native_fixture), "enabled_tools": [t["name"] for t in inventory_tools], "auxiliaries": []} if arm != "rg" else None}
             for mode in ("direct", "codemode"):
-                spec = settings.execution_settings("claude-opus-5-5")
+                spec = settings.execution_settings("claude-opus-5-6")
                 spec["measurement_mode"] = mode
                 if arm == "rg":
                     # The guard probe reads outside the source only in direct; no rg or fd invocation is needed.

@@ -259,6 +259,16 @@
     },
     "calls": [
       {
+        "name": "Panel",
+        "range": {
+          "startLine": 21,
+          "startCol": 10,
+          "endLine": 21,
+          "endCol": 21
+        },
+        "scopeId": 2000022
+      },
+      {
         "name": "describe",
         "range": {
           "startLine": 28,
@@ -285,6 +295,16 @@
           "startCol": 5,
           "endLine": 30,
           "endCol": 25
+        },
+        "scopeId": 2900031
+      },
+      {
+        "name": "Panel",
+        "range": {
+          "startLine": 30,
+          "startCol": 5,
+          "endLine": 30,
+          "endCol": 16
         },
         "scopeId": 2900031
       }

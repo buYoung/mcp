@@ -2,11 +2,12 @@
 Usage: progress.py <cache name> [...]"""
 import collections
 import json
+import os
 import pathlib
 import sys
 
 for cache in sys.argv[1:]:
-    folders = sorted(pathlib.Path('/Volumes/Samsung_990_PRO', cache, 'route-preparation/campaigns').glob('*/ledger.json'),
+    folders = sorted(pathlib.Path(os.environ.get('BENCH_ROOT', '/Volumes/Samsung_990_PRO'), cache, 'route-preparation/campaigns').glob('*/ledger.json'),
                      key=lambda p: p.stat().st_mtime)
     if not folders:
         print(cache, 'no campaign yet')

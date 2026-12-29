@@ -24,6 +24,8 @@ const TRAILER_TIME_BUDGET: Duration = Duration::from_millis(150);
 const UBIQUITOUS_CALLEE_MIN_FILES: usize = 40;
 const UBIQUITOUS_CALLEE_PCT: usize = 3;
 pub(crate) const HEADER: &str = "[Outside callees]";
+const PARTIAL_LINE: &str =
+    "\n- callee lookup stopped at the time limit; narrow the read range if needed";
 
 fn is_ubiquitous_cross_file_callee(effective_fan_in: usize, lang_files: usize) -> bool {
     let threshold = (lang_files * UBIQUITOUS_CALLEE_PCT / 100).max(UBIQUITOUS_CALLEE_MIN_FILES);
@@ -38,6 +40,7 @@ pub(super) fn compute_with_resolver(
     output: &LiveOutput,
     byte_cap: usize,
     shared: Option<&super::SharedTrailerContext<'_, '_>>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
 ) -> Option<super::ComputedTrailer> {
     let byte_cap = byte_cap.min(TRAILER_BYTE_CAP);
     if !output.should_list_outside_callers || byte_cap < HEADER.len() + 64 {
@@ -65,6 +68,7 @@ pub(super) fn compute_with_resolver(
             ctx.snapshot,
             ctx.files,
             ctx.resolver,
+            prechecked,
         );
     }
     let root = crate::workspace::root_dir().ok()?;
@@ -86,6 +90,7 @@ pub(super) fn compute_with_resolver(
         &snapshot,
         &source_files,
         &resolver,
+        prechecked,
     )
 }
 
@@ -99,6 +104,7 @@ fn trailer_in_context<'a>(
     snapshot: &crate::index::PublishedIndexSnapshot,
     source_files: &'a [std::sync::Arc<crate::parser::ExtractedFile>],
     resolver: &crate::callers::resolution::SourceResolver<'a>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
 ) -> Option<super::ComputedTrailer> {
     let source_path = root.join(path);
     if !crate::callers::resolution::supports(path)
@@ -118,20 +124,23 @@ fn trailer_in_context<'a>(
         .and_then(|pos| source_files.get(pos))
         .or_else(|| source_files.iter().find(|file| file.file_path == path))
         .map(|file| &**file)?;
-    if super::diagnostics::unavailable_reason(
-        Some(file),
-        &source_path,
-        snapshot.flows().digest(path),
-    )
-    .is_some()
-    {
+    let is_unavailable = match prechecked {
+        Some(checked) => checked.reason.is_some(),
+        None => super::diagnostics::unavailable_reason(
+            Some(file),
+            &source_path,
+            snapshot.flows().digest(path),
+        )
+        .is_some(),
+    };
+    if is_unavailable {
         return None;
     }
     let navigation = file.navigation.as_ref()?;
     if navigation.calls.is_empty() {
         return None;
     }
-    let functions: Vec<&ExtractedSymbol> = file
+    let matching_functions: Vec<&ExtractedSymbol> = file
         .symbols
         .iter()
         .filter(|symbol| {
@@ -140,6 +149,12 @@ fn trailer_in_context<'a>(
                 && start <= symbol.range.end_line_inclusive()
                 && !filter.is_excluded(path, &symbol.range)
         })
+        .collect();
+    let skipped_functions = matching_functions
+        .len()
+        .saturating_sub(FUNCTION_LOOKUP_LIMIT);
+    let functions: Vec<&ExtractedSymbol> = matching_functions
+        .into_iter()
         .take(FUNCTION_LOOKUP_LIMIT)
         .collect();
     if functions.is_empty() {
@@ -149,8 +164,10 @@ fn trailer_in_context<'a>(
     let fan_in = call_lookup.callee_fan_in(source_files);
 
     let mut rows: Vec<String> = Vec::new();
+    let mut is_partial = false;
     for function in functions {
         if Instant::now() >= deadline {
+            is_partial = true;
             break;
         }
         let mut seen_targets: HashSet<(&str, usize)> = HashSet::new();
@@ -170,6 +187,7 @@ fn trailer_in_context<'a>(
                 continue;
             }
             if Instant::now() >= deadline {
+                is_partial = true;
                 break;
             }
             let Some(target) = resolver
@@ -233,32 +251,43 @@ fn trailer_in_context<'a>(
         }
         rows.push(line);
     }
-    if rows.is_empty() {
+    if rows.is_empty() && !is_partial {
         return None;
     }
-    let text = render_rows(&rows, byte_cap)?;
+    let text = render_rows(&rows, is_partial, skipped_functions, byte_cap)?;
     Some(super::ComputedTrailer::resizable(text, move |cap| {
-        render_rows(&rows, cap)
+        render_rows(&rows, is_partial, skipped_functions, cap)
     }))
 }
 
-fn render_rows(rows: &[String], byte_cap: usize) -> Option<String> {
+fn render_rows(
+    rows: &[String],
+    is_partial: bool,
+    _skipped_functions: usize,
+    byte_cap: usize,
+) -> Option<String> {
+    let partial_reserve = if is_partial { PARTIAL_LINE.len() } else { 0 };
     let mut text = String::from(HEADER);
     let mut emitted = 0usize;
     let total_rows = rows.len();
     for (idx, row) in rows.iter().enumerate() {
         let remaining = total_rows - idx;
         let more_note = format!("\n- +{remaining} more function(s) with outside calls");
-        let reserve = if idx + 1 < total_rows {
-            more_note.len()
-        } else {
-            0
-        };
+        let reserve = partial_reserve
+            + if idx + 1 < total_rows {
+                more_note.len()
+            } else {
+                0
+            };
         if text.len() + row.len() + reserve > byte_cap {
             if emitted == 0 {
+                if is_partial && text.len() + PARTIAL_LINE.len() <= byte_cap {
+                    text.push_str(PARTIAL_LINE);
+                    return Some(text);
+                }
                 return None;
             }
-            if text.len() + more_note.len() <= byte_cap {
+            if text.len() + more_note.len() + partial_reserve <= byte_cap {
                 text.push_str(&more_note);
             }
             break;
@@ -266,7 +295,17 @@ fn render_rows(rows: &[String], byte_cap: usize) -> Option<String> {
         text.push_str(row);
         emitted += 1;
     }
-    (emitted > 0).then_some(text)
+    if emitted == 0 {
+        if is_partial && text.len() + PARTIAL_LINE.len() <= byte_cap {
+            text.push_str(PARTIAL_LINE);
+            return Some(text);
+        }
+        return None;
+    }
+    if is_partial && text.len() + PARTIAL_LINE.len() <= byte_cap {
+        text.push_str(PARTIAL_LINE);
+    }
+    Some(text)
 }
 
 fn format_target(symbol: &ExtractedSymbol, target_path: &str, current_path: &str) -> String {
@@ -425,6 +464,7 @@ mod tests {
             &snapshot,
             &source_files,
             &resolver,
+            None,
         )
         .expect("domain_flow should produce an outside_callees trailer");
         let text = computed.text;

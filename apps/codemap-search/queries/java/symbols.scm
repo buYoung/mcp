@@ -8,6 +8,8 @@
   name: (identifier) @symbol.name) @symbol.enum
 (record_declaration
   name: (identifier) @symbol.name) @symbol.record
+(annotation_type_declaration
+  name: (identifier) @symbol.name) @symbol.interface
 
 ;; Enum constants
 (enum_constant
@@ -17,6 +19,8 @@
 (method_declaration
   name: (identifier) @symbol.name) @symbol.method
 (constructor_declaration
+  name: (identifier) @symbol.name) @symbol.method
+(compact_constructor_declaration
   name: (identifier) @symbol.name) @symbol.method
 
 ;; Fields

@@ -1,0 +1,16 @@
+[
+  {
+    "id": "regression:operator-callee:negated-call",
+    "tool": "read",
+    "arguments": {"file_path": "_codemap_language_regressions/OperatorCallee.swift"},
+    "contains": ["AllowList [struct", "contains [method", "isMissing [function"],
+    "category": "declarations"
+  },
+  {
+    "id": "regression:protocol-implementation",
+    "tool": "read",
+    "arguments": {"file_path": "_codemap_language_regressions/ProtocolImpl.swift"},
+    "contains": ["Store [interface", "MemoryStore [class", "implementation candidate: MemoryStore.persist"],
+    "category": "implementations"
+  }
+]

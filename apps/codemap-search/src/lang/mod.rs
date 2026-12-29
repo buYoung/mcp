@@ -741,6 +741,8 @@ pub(crate) fn path_indicates_test(file_path: &str) -> bool {
         || path.starts_with("tests/")
         || path.contains("/test/")
         || path.starts_with("test/")
+        || path.contains("/__tests__/")
+        || path.starts_with("__tests__/")
         || file_name.starts_with("test_")
         || file_name.contains("_test.")
         || file_name.contains(".test.")

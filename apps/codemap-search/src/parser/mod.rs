@@ -72,6 +72,7 @@ impl TreeSitterExtractor {
 
     /// Live source resolution uses declarations and navigation, but never implementation
     /// facts. Keep the same extraction rules without rebuilding those facts on each lookup.
+    #[allow(dead_code)]
     pub(crate) fn extract_for_resolution(
         &self,
         file_content: &str,
@@ -79,6 +80,25 @@ impl TreeSitterExtractor {
     ) -> Result<ExtractedFile, String> {
         self.extract_parts(file_content, file_path, false, false)
             .map(|(extracted, _)| extracted)
+    }
+
+    /// Single-parse live extraction for `SourceResolver`: returns the parsed `Tree` for
+    /// non-composite files so callers do not invoke tree-sitter a second time.
+    pub(crate) fn extract_for_resolution_with_tree(
+        &self,
+        file_content: &str,
+        file_path: &str,
+    ) -> Result<(ExtractedFile, Option<tree_sitter::Tree>), String> {
+        let path = Path::new(file_path);
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if is_composite_extension(ext) || matches!(ext, "sass" | "md" | "mdx") {
+            return self
+                .extract_parts(file_content, file_path, false, false)
+                .map(|(extracted, _)| (extracted, None));
+        }
+        let (extracted, _, tree) =
+            self.extract_language_parts_with_tree(file_content, file_path, ext, false, false)?;
+        Ok((extracted, tree))
     }
 }
 
@@ -566,6 +586,9 @@ fn call_name_and_receiver(function_node: Node, source: &[u8]) -> Option<(String,
             Some(operand) => call_name_and_receiver(operand, source),
             None => find_name(function_node, source).map(|name| (name, None)),
         },
+        "index_expression" | "index_list_expression" => function_node
+            .child_by_field_name("operand")
+            .and_then(|operand| call_name_and_receiver(operand, source)),
         "parenthesized_expression" | "parenthesized_declarator" => {
             for child_index in 0..function_node.child_count() {
                 let child = function_node.child(child_index).unwrap();
@@ -581,6 +604,19 @@ fn call_name_and_receiver(function_node: Node, source: &[u8]) -> Option<(String,
 
 fn call_site_from_node(node: Node, source: &[u8]) -> Option<CallSite> {
     let (name, receiver) = match node.kind() {
+        "method_reference" => {
+            let text = node_text(node, source)?;
+            let (left, right) = text.rsplit_once("::")?;
+            let right = right.trim();
+            let left = normalize_navigation_text(left.to_string());
+            if right == "new" {
+                let name = base_name_from_text(&left)?;
+                (name, None)
+            } else {
+                let name = base_name_from_text(right)?;
+                (name, (!left.is_empty()).then_some(left))
+            }
+        }
         "method_invocation" => {
             let name = node
                 .child_by_field_name("name")
@@ -981,9 +1017,29 @@ fn push_named_imports(
     source: Option<String>,
     range: &CodeRange,
 ) {
-    for part in named_clause.split(',') {
-        let trimmed = part.trim();
+    let cleaned_lines: String = named_clause
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or(line))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let stripped = cleaned_lines
+        .trim()
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .trim();
+    for part in stripped.split(',') {
+        let trimmed = part.trim().trim_matches(['(', ')']).trim();
         if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "*" {
+            entries.push(ImportEntry {
+                local_name: "*".to_string(),
+                imported_name: None,
+                source: source.clone(),
+                kind: ImportKind::Glob,
+                range: range.clone(),
+            });
             continue;
         }
         let mut pieces = trimmed.split_whitespace().peekable();
@@ -1013,6 +1069,19 @@ fn push_named_imports(
 fn dotted_import_entry(path: &str, alias: Option<&str>, range: CodeRange) -> Option<ImportEntry> {
     let cleaned_path = path.trim().trim_end_matches(';').trim();
     if cleaned_path.is_empty() {
+        return None;
+    }
+    if let Some(pkg) = cleaned_path.strip_suffix(".*") {
+        let source = pkg.trim();
+        if !source.is_empty() {
+            return Some(ImportEntry {
+                local_name: "*".to_string(),
+                imported_name: None,
+                source: Some(source.to_string()),
+                kind: ImportKind::Glob,
+                range,
+            });
+        }
         return None;
     }
     let imported_name = base_name_from_text(cleaned_path)?;
@@ -1130,6 +1199,22 @@ fn import_entries_from_text(text: &str, range: CodeRange) -> Vec<ImportEntry> {
             }
             return entries;
         }
+        if source.is_none() && !clause.contains('{') && clause.contains(',') {
+            for item in clause.split(',') {
+                let item = item.trim();
+                if item.is_empty() {
+                    continue;
+                }
+                let (path, alias) = item
+                    .split_once(" as ")
+                    .map(|(path, alias)| (path, Some(alias)))
+                    .unwrap_or((item, None));
+                if let Some(entry) = dotted_import_entry(path, alias, range.clone()) {
+                    entries.push(entry);
+                }
+            }
+            return entries;
+        }
         if source.is_none() && (clause.contains('.') || clause.contains(" as ")) {
             let (path, alias) = clause
                 .split_once(" as ")
@@ -1183,7 +1268,10 @@ fn import_entries_from_text(text: &str, range: CodeRange) -> Vec<ImportEntry> {
     }
 
     if let Some(rest) = trimmed.strip_prefix("from ") {
-        let (module, names) = rest.split_once(" import ").unwrap_or((rest, ""));
+        let (module, names) = rest
+            .split_once(" import ")
+            .or_else(|| rest.split_once(" import(").map(|(m, n)| (m, n)))
+            .unwrap_or((rest, ""));
         let source = Some(module.trim().to_string());
         push_named_imports(&mut entries, names, source, &range);
         return entries;
@@ -2247,6 +2335,24 @@ impl TreeSitterExtractor {
         collect_auxiliary: bool,
         should_collect_implementations: bool,
     ) -> Result<(ExtractedFile, IndexAuxiliary), String> {
+        let (extracted, auxiliary, _) = self.extract_language_parts_with_tree(
+            file_content,
+            file_path,
+            grammar_ext,
+            collect_auxiliary,
+            should_collect_implementations,
+        )?;
+        Ok((extracted, auxiliary))
+    }
+
+    fn extract_language_parts_with_tree(
+        &self,
+        file_content: &str,
+        file_path: &str,
+        grammar_ext: &str,
+        collect_auxiliary: bool,
+        should_collect_implementations: bool,
+    ) -> Result<(ExtractedFile, IndexAuxiliary, Option<tree_sitter::Tree>), String> {
         let ext = grammar_ext;
 
         // Resolve the per-language spec from the registry. An unsupported extension yields an
@@ -2272,6 +2378,7 @@ impl TreeSitterExtractor {
                     navigation: None,
                 },
                 IndexAuxiliary::default(),
+                None,
             ));
         };
 
@@ -2683,8 +2790,20 @@ impl TreeSitterExtractor {
             );
         }
         if collect_auxiliary {
-            auxiliary.flow_file =
-                crate::flow::collect(spec.language_name(), &tree, source, &symbols, &navigation);
+            #[cfg(test)]
+            {
+                auxiliary.flow_file = crate::flow::collect(
+                    spec.language_name(),
+                    &tree,
+                    source,
+                    &symbols,
+                    &navigation,
+                );
+            }
+            #[cfg(not(test))]
+            {
+                auxiliary.flow_file = crate::flow::digest_only(spec.language_name(), source);
+            }
         }
         let docstrings = symbols.iter().filter_map(|s| s.docstring.clone()).collect();
         let navigation = if navigation_enabled || navigation.implementations.is_some() {
@@ -2704,6 +2823,7 @@ impl TreeSitterExtractor {
                 navigation,
             },
             auxiliary,
+            Some(tree),
         ))
     }
 

@@ -112,7 +112,7 @@ def audit_system(value, inventory: dict) -> list[dict]:
         errors += audit_text({key: item for key, item in value.items()
                               if key not in {"sections", "toolsAdded", "toolsRemoved", "content"}})
         for section, text in value["sections"].items():
-            errors += (audit_text(text, inventory=inventory, product_owned=True) if section == "tools"
+            errors += (audit_text(text, inventory=inventory, product_owned=True) if section in {"tools", "codemode"}
                        else audit_system(text, inventory))
         errors += audit_system(value.get("content", ""), inventory)
         return errors
@@ -125,7 +125,7 @@ def audit_system(value, inventory: dict) -> list[dict]:
         summary = server_summary(inventory)
         if summary:
             text = text.replace(f"- mcp__{pi_client.NAVIGATION_SERVER} (codemode): {summary}", "[native server summary]")
-        for match in re.finditer(r"<tools>.*?</tools>", text, flags=re.DOTALL):
+        for match in re.finditer(r"<(?:tools|codemode)>.*?</(?:tools|codemode)>", text, flags=re.DOTALL):
             errors += audit_text(match.group(), inventory=inventory, product_owned=True)
             text = text.replace(match.group(), "[tool declarations]")
         errors += audit_text(text)
@@ -165,13 +165,25 @@ def declared_tool_names(body: dict) -> set[str]:
 
 
 def audit_codemode_catalog(body: dict, allowed: set[str], *, product: bool) -> dict:
-    tools = [tool for tool in request_tools(body) if tool["name"].removeprefix("mcp__custom-tools__") == "codemode"]
-    text = tools[0].get("description", "") if len(tools) == 1 else ""
-    listed = set(re.findall(r"(?m)^### `([A-Za-z0-9_]+)`", text))
-    omitted = re.findall(r"(?m)^## [^\n]*\((?:some )?tools not listed\)", text)
-    namespace = "## mcp__navigation" in text
-    valid = ("Nested tools:" in text and listed <= allowed and (bool(listed) or namespace)
-             and (listed == allowed or bool(omitted)) and (not product or namespace))
+    system_payload = [body.get("instructions", body.get("system", "")), *[item for item in body.get("input", body.get("messages", [])) if item.get("type") != "additional_tools" and item.get("role") in {"system", "developer"}]]
+    system_sections = [m.group(1) for _, s in strings(system_payload)
+                       for m in re.finditer(r"<codemode>(.*?)</codemode>", s, flags=re.DOTALL)]
+    if system_sections:
+        text = "\n".join(system_sections)
+        listed = set(re.findall(r"(?m)^### `([A-Za-z0-9_]+)`", text))
+        omitted = re.findall(r"(?m)^Tools scripts can call: [^\n]+", text)
+        namespace = ("## mcp__navigation" in text
+                     or bool(re.search(r"(?m)^- (?:mcp__)?navigation(?::| \(|$)", text)))
+        valid = (listed <= allowed and (bool(listed) or namespace)
+                 and (listed == allowed or bool(omitted) or namespace) and (not product or namespace))
+    else:
+        tools = [tool for tool in request_tools(body) if tool["name"].removeprefix("mcp__custom-tools__") == "codemode"]
+        text = tools[0].get("description", "") if len(tools) == 1 else ""
+        listed = set(re.findall(r"(?m)^### `([A-Za-z0-9_]+)`", text))
+        omitted = re.findall(r"(?m)^## [^\n]*\((?:some )?tools not listed\)", text)
+        namespace = "## mcp__navigation" in text
+        valid = ("Nested tools:" in text and listed <= allowed and (bool(listed) or namespace)
+                 and (listed == allowed or bool(omitted)) and (not product or namespace))
     return {"passed": valid, "listed_tools": sorted(listed), "inline_count": len(listed),
             "allowed_count": len(allowed), "omission_markers": omitted, "inline_budget": "pi default (3000)"}
 
@@ -512,7 +524,7 @@ def capture(folder: Path, state: dict, spec: dict, prompt: str, *, toolchain: di
             full_tools = bridge_tools(folder)
             descriptions = description_delivery(body, full_tools)
             violations += descriptions["violations"]
-            full_body = {"tools": list(full_tools.values())}
+            full_body = {**body, "tools": list(full_tools.values())}
         nested = None
         if spec.get("measurement_mode") == "codemode":
             allowed = {*native, *[pi_client.navigation_tool_name(name) for name in relay["enabled_tools"]]} if relay else set(native)

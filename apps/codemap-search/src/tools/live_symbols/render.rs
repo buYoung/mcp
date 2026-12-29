@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// One workspace scan, interleaving requested callables across files so a large
 /// first class cannot reserve every annotation before another file is considered.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn annotate(
     outlines: &[Outline],
     snapshot: &[std::sync::Arc<ExtractedFile>],
@@ -13,6 +14,8 @@ pub(super) fn annotate(
     options: LiveOptions,
     root: &std::path::Path,
     resolver: &crate::callers::resolution::SourceResolver<'_>,
+    call_lookup: Option<&crate::callers::CallLookup>,
+    rust_crates: Option<&crate::callers::RustCrateGraph>,
 ) -> Option<DetailAnnotations> {
     if !options.should_include_relations() || cap < 128 {
         return None;
@@ -57,6 +60,8 @@ pub(super) fn annotate(
         root,
         options.should_list_unresolved,
         resolver,
+        call_lookup,
+        rust_crates,
     )
 }
 

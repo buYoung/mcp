@@ -78,6 +78,16 @@
   },
   "calls": [
     {
+      "name": "Panel",
+      "range": {
+        "startLine": 4,
+        "startCol": 19,
+        "endLine": 4,
+        "endCol": 30
+      },
+      "scopeId": 300010
+    },
+    {
       "name": "open",
       "receiver": "panel",
       "range": {

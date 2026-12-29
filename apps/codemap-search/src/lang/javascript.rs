@@ -116,6 +116,23 @@ impl LanguageSpec for JavaScriptSpec {
         }
     }
 
+    fn symbol_kind_for_capture(
+        &self,
+        capture_name: &str,
+        node: Node<'_>,
+        source: &[u8],
+        default_kind: &'static str,
+    ) -> String {
+        let refined = self.refine_kind(capture_name, node, default_kind);
+        if capture_name == "symbol.variable"
+            && refined == "variable"
+            && super::typescript::is_react_component_wrapper(node, source)
+        {
+            return "fn".to_string();
+        }
+        refined.to_string()
+    }
+
     fn docstring_anchor<'a>(&self, node: Node<'a>) -> Node<'a> {
         if let Some(parent) = node.parent() {
             if parent.kind() == "export_statement" {

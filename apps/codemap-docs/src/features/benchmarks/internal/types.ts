@@ -1,4 +1,4 @@
-export type BenchmarkVersion = "v1-2-0" | "v1-0-0";
+export type BenchmarkVersion = "v1-3-0" | "v1-2-0" | "v1-0-0";
 
 export type BenchmarkRepo = "grafana" | "zed";
 

@@ -353,7 +353,7 @@ def run_repository(args, language, slug, manifest, output):
     if args.previous_run:
         previous = args.cache / "runs" / args.previous_run / label
         previous_summary = json.loads((previous.parent / "summary.json").read_text())
-        for profile in args.profile or ("default", "structural"):
+        for profile in args.profile or ("default",):
             if not (previous / profile / "results.json").is_file() and not previous_summary.get("finished_utc"):
                 raise RuntimeError(f"Previous profile has not completed: {previous / profile}")
         if (previous / "worktree").is_dir():
@@ -376,7 +376,7 @@ def run_repository(args, language, slug, manifest, output):
     else:
         probe = create_probe(root, language["language"], language["extensions"][0])
     records = []
-    for profile in args.profile or ("default", "structural"):
+    for profile in args.profile or ("default",):
         profile_dir = destination / profile
         profile_dir.mkdir()
         config = (DATA / "config.toml").read_text().replace('index_path = ".codemap/index"', f'index_path = ".codemap/index-{profile}"')

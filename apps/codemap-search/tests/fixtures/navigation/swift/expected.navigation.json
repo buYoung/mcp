@@ -120,7 +120,7 @@
             },
             "namespace": "SwiftFlow",
             "enclosingSymbol": "callerSwift",
-            "argumentCount": null,
+            "argumentCount": 0,
             "conditions": [],
             "receiverKind": "value"
           }

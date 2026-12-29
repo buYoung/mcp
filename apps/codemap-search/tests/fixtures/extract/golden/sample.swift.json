@@ -17,7 +17,7 @@
         "hasFixme": false,
         "isTest": false,
         "isExported": true,
-        "isDeprecated": true
+        "isDeprecated": false
       }
     },
     {
@@ -183,7 +183,7 @@
               },
               "namespace": "Worker",
               "enclosingSymbol": "run",
-              "argumentCount": null,
+              "argumentCount": 0,
               "conditions": [],
               "receiverKind": "type"
             }

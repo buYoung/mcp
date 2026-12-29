@@ -5,7 +5,7 @@ use tree_sitter::{Language, Node, Query};
 
 use super::{
     annotation_subtree_contains, generic_find_owner, has_annotation, is_inside_function,
-    LanguageSpec,
+    LanguageSpec, NameDecision,
 };
 
 // Kotlin: `class` and `interface` share the `class_declaration` node; the concrete
@@ -142,6 +142,23 @@ impl LanguageSpec for KotlinSpec {
 
     fn is_import_line(&self, line: &str) -> bool {
         line.trim_start().starts_with("import ")
+    }
+
+    fn name_for_capture(
+        &self,
+        capture_name: &str,
+        node: Node,
+        _kind: &str,
+        _ext: &str,
+        _source: &[u8],
+        _asm_meta_kind_text: &Option<String>,
+    ) -> Option<NameDecision> {
+        if capture_name == "symbol.property"
+            && is_inside_function(node, &["function_declaration", "anonymous_function"])
+        {
+            return Some(NameDecision::Skip);
+        }
+        None
     }
 
     fn refine_kind(&self, capture_name: &str, node: Node, kind: &'static str) -> &'static str {

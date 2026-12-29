@@ -164,7 +164,7 @@ def audit_nested_tools(body: dict, relay: dict | None) -> tuple[list[str], list[
                 names = value
     # Every solver arm has the default shell; product arms add their MCP tools.
     expected = {"exec_command", "write_stdin"} | ({"mcp__navigation__" + name for name in relay["enabled_tools"]} if relay else set())
-    allowed = expected | {"apply_patch", "update_plan", "clock__curr_time", "request_user_input", "request_user_input_async"}
+    allowed = expected | {"apply_patch", "update_plan", "clock__curr_time", "request_user_input", "request_user_input_async", "message_user__request_user_input"}
     allowed |= {"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"}
     if names is None or not expected <= set(names) or set(names) - allowed:
         return names or [], [{"kind": "unexpected_nested_tools", "expected": sorted(expected), "allowed": sorted(allowed), "actual": names}]

@@ -32,7 +32,7 @@ def fixture_usage(input_tokens=100, output_tokens=20, cached_input_tokens=30):
 class BenchChecks(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.cache_patch = patch("benchmark.claude.settings.CACHE", self.root)
         self.cache_patch.start()
         self.addCleanup(self.cache_patch.stop)
@@ -49,11 +49,11 @@ class BenchChecks(unittest.TestCase):
         from . import route_contract as routes
         subject = routes.arm_contracts()[0]
         self.assertEqual((subject["version"], subject["git_ref"], subject["commit"]),
-                         ("1.1.0", "trial-zed-compact-v1", "a0fbbfe8bf17591cb00f70f3a2b24cf535f9186b"))
+                         ("1.3.0", "codemap-v1.3.0", "dab5aba9bcfb86743d2cc7b7606a7cdfbd7f3453"))
         profile = routes.load_profile()
         self.assertEqual(routes.solver_measurement_modes(), ("direct",))
-        self.assertEqual(routes.solver_measurement_modes("claude-opus-5-5"), ("direct",))
-        self.assertEqual(len(routes.schedule("claude-opus-5-5")), 54)
+        self.assertEqual(routes.solver_measurement_modes("claude-opus-5-6"), ("direct",))
+        self.assertEqual(len(routes.schedule("claude-opus-5-6")), 54)
         self.assertEqual(len(routes.schedule()), 54)
         self.assertEqual([s["backend"] for s in profile["solver_choices"]], ["claude_code"])
         self.assertEqual(settings.execution_settings()["grader_backend"], "pi")
@@ -61,8 +61,8 @@ class BenchChecks(unittest.TestCase):
         self.assertEqual(settings.execution_settings()["grader_reasoning_effort"], "high")
         self.assertTrue(all("-direct-" in row["id"] for row in routes.schedule()))
         pins = routes.frozen_inputs()["lock"]
-        self.assertEqual(pins["revision"], 12)
-        self.assertEqual(pins["cli_toolchain"]["versions"], {"codex": "0.172.0", "claude_code": "2.1.332"})
+        self.assertEqual(pins["revision"], 13)
+        self.assertEqual(pins["cli_toolchain"]["versions"], {"codex": "0.180.0", "claude_code": "2.1.352"})
         self.assertIn("pi_toolchain", pins)
 
     def test_measurement_modes_schedule_and_report_are_separate(self):
@@ -87,7 +87,7 @@ class BenchChecks(unittest.TestCase):
                 self.assertEqual(report["modes"][mode]["arms"][arm]["planned"], len(routes.QUESTION_IDS) * routes.REPETITIONS)
         models = {"solver": routes.solver_model(),
                   "grader": {"model": "fixture", "reasoning_effort": "high"}}
-        observed = {**rows[0], "model": "claude-opus-5-5", "backend": "claude_code", "status": "completed",
+        observed = {**rows[0], "model": "claude-opus-5-6", "backend": "claude_code", "status": "completed",
                     "observations": {"turns": 2},
                     "claude_persisted_tool_results": {"count": 1, "bytes": 85592}}
         report = route_metrics.report(self.root, {"models": models}, [observed], {})
@@ -145,7 +145,7 @@ class BenchChecks(unittest.TestCase):
         folder = self.root / "launch-product"; folder.mkdir()
         with patch("benchmark.claude.claude_client.executable", return_value="/usr/bin/false"), \
                 patch("benchmark.claude.claude_client.managed_policy", return_value={}):
-            args, cwd, env = claude_client.launch(folder, settings.execution_settings("claude-opus-5-5"), relay,
+            args, cwd, env = claude_client.launch(folder, settings.execution_settings("claude-opus-5-6"), relay,
                 server=server, local_endpoint="http://127.0.0.1:20752")
         self.assertEqual(cwd, source.resolve())
         self.assertEqual(args[args.index("--setting-sources") + 1], "")
@@ -178,13 +178,13 @@ class BenchChecks(unittest.TestCase):
                 patch("benchmark.claude.claude_client.managed_policy", return_value={}), \
                 patch("benchmark.claude.claude_client.operator_token", return_value=(None, "missing")):
             with self.assertRaisesRegex(ContractError, "All Claude arms require"):
-                claude_client.launch(folder, settings.execution_settings("claude-opus-5-5"), relay, server=server)
+                claude_client.launch(folder, settings.execution_settings("claude-opus-5-6"), relay, server=server)
         folder = self.root / "launch-no-socket"; folder.mkdir()
         with patch("benchmark.claude.claude_client.executable", return_value="/usr/bin/false"), \
                 patch("benchmark.claude.claude_client.managed_policy", return_value={}), \
                 patch("benchmark.claude.claude_client.operator_token", return_value=("fixture-value", "oauth_env")):
             with self.assertRaisesRegex(ContractError, "isolated Unix socket shim"):
-                claude_client.launch(folder, settings.execution_settings("claude-opus-5-5"), relay,
+                claude_client.launch(folder, settings.execution_settings("claude-opus-5-6"), relay,
                                      server={"command": "/usr/bin/false", "args": [], "env": {}})
 
         # Production product launch succeeds with socket_path and operator token
@@ -192,7 +192,7 @@ class BenchChecks(unittest.TestCase):
         with patch("benchmark.claude.claude_client.executable", return_value="/usr/bin/false"), \
                 patch("benchmark.claude.claude_client.managed_policy", return_value={}), \
                 patch("benchmark.claude.claude_client.operator_token", return_value=("fixture-value", "oauth_env")):
-            args, cwd, env = claude_client.launch(folder, settings.execution_settings("claude-opus-5-5"), relay, server=server)
+            args, cwd, env = claude_client.launch(folder, settings.execution_settings("claude-opus-5-6"), relay, server=server)
         self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "fixture-value")
         self.assertEqual(env["HTTPS_PROXY"], f"http://127.0.0.1:{isolation.CLAUDE_PROXY_PORTS['codemap-search']}")
         self.assertNotIn("ANTHROPIC_BASE_URL", env)
@@ -201,7 +201,7 @@ class BenchChecks(unittest.TestCase):
         # Baseline rg arm uses port 19565 and native tools only
         rg_source = self.root / "rgarm" / "source"
         rg_source.mkdir(parents=True)
-        rg_spec = settings.execution_settings("claude-opus-5-5")
+        rg_spec = settings.execution_settings("claude-opus-5-6")
         rg_spec["native_agent"] = claude_client.configuration(rg_source, rg_bin)
         folder = self.root / "launch-rg"; folder.mkdir()
         with patch("benchmark.claude.claude_client.executable", return_value="/usr/bin/false"), \
@@ -357,8 +357,8 @@ class BenchChecks(unittest.TestCase):
         ]
         (folder / "relay.jsonl").write_text("".join(json.dumps(r) + "\n" for r in relay_rows))
         events = [
-            {"type": "system", "subtype": "init", "model": "claude-opus-5-5"},
-            {"type": "assistant", "message": {"id": "m1", "model": "claude-opus-5-5",
+            {"type": "system", "subtype": "init", "model": "claude-opus-5-6"},
+            {"type": "assistant", "message": {"id": "m1", "model": "claude-opus-5-6",
              "usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
              "content": [
                  {"type": "tool_use", "id": "tu_mcp", "name": "mcp__navigation__search", "input": {"query": "foo"}},
@@ -657,7 +657,7 @@ class BenchChecks(unittest.TestCase):
         self.assertLess(result["elapsed_seconds"], 5)
 
     def test_explicit_settings_version_and_usage_reach_execution(self):
-        spec = settings.execution_settings("claude-opus-5-5")
+        spec = settings.execution_settings("claude-opus-5-6")
         spec["preparation_only"] = False
         spec["grader_timeout_seconds"] = 3
         cli = self.root / "fake_pi.py"

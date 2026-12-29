@@ -297,6 +297,32 @@
                 }
               ],
               "conditions": []
+            },
+            {
+              "name": "Mode",
+              "qualifiedName": "Demo.Mode",
+              "range": {
+                "startLine": 25,
+                "startCol": 1,
+                "endLine": 28,
+                "endCol": 2
+              },
+              "namespace": "Demo",
+              "scope": {
+                "startLine": 1,
+                "startCol": 1,
+                "endLine": 30,
+                "endCol": 1
+              },
+              "parameters": [],
+              "bases": [],
+              "methods": [],
+              "isContract": false,
+              "isExported": true,
+              "isAbstract": false,
+              "isFinal": false,
+              "isComplete": true,
+              "conditions": []
             }
           ],
           "implementations": [],

@@ -36,15 +36,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path('/Volumes/Samsung_990_PRO')
+ROOT = Path(os.environ.get('BENCH_ROOT', '/Volumes/Samsung_990_PRO'))
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / 'benchmark/results'
 CLIENT_POINTERS = {
-    'pi': {'gpt-6.2-sol': '07-readiness.json', 'claude-opus-5-5': '07-readiness-claude-opus-5-5.json'},
+    'pi': {'gpt-6.2-sol': '07-readiness.json', 'claude-opus-5-6': '07-readiness-claude-opus-5-6.json'},
     'codex': {'gpt-6.2-sol': '07-readiness.json'},
-    'claude': {'claude-opus-5-5': '07-readiness.json'},
+    'claude': {'claude-opus-5-6': '07-readiness.json'},
 }
-POINTERS = {'gpt-6.2-sol': '07-readiness.json', 'claude-opus-5-5': '07-readiness-claude-opus-5-5.json'}
+POINTERS = {'gpt-6.2-sol': '07-readiness.json', 'claude-opus-5-6': '07-readiness-claude-opus-5-6.json'}
 TARGET_EVIDENCE = {'grafana': ('evidence', 'Grafana v6'), 'zed': ('evidence-zed', 'Zed v1')}
 SUBJECT = 'codemap-search'
 BASELINE = 'rg'
@@ -124,7 +124,12 @@ def apply_pin(root, tag, commit):
     start = text.index('"subject": {')
     end = text.index('}', start)
     block = text[start:end]
-    version = re.search(r'"version": "([^"]+)"', block).group(1)
+    old_version = re.search(r'"version": "([^"]+)"', block).group(1)
+    cargo_toml = REPO / 'apps/codemap-search/Cargo.toml'
+    version_match = re.search(r'(?m)^version = "([^"]+)"$', cargo_toml.read_text()) if cargo_toml.exists() else None
+    version = version_match.group(1) if version_match else old_version
+    if version != old_version:
+        block = replace_once(block, r'"version": "[^"]+"', f'"version": "{version}"', 'lock version')
     block = replace_once(block, r'"git_ref": "[^"]+"', f'"git_ref": "{tag}"', 'lock git_ref')
     block = replace_once(block, r'"commit": "[0-9a-f]{40}"', f'"commit": "{commit}"', 'lock commit')
     lock.write_text(text[:start] + block + text[end:])
@@ -135,7 +140,7 @@ def apply_pin(root, tag, commit):
     contract.write_text(replace_once(contract.read_text(), r'(?m)^TARGET_LOCK_SHA256 = "[0-9a-f]{64}"$',
                                      f'TARGET_LOCK_SHA256 = "{digest}"', 'TARGET_LOCK_SHA256'))
     checks = Path(root) / 'checks.py'
-    checks.write_text(replace_once(checks.read_text(), r'\("' + re.escape(version) + r'", "[^"]+", "[0-9a-f]{40}"\)\)',
+    checks.write_text(replace_once(checks.read_text(), r'\("' + re.escape(old_version) + r'", "[^"]+", "[0-9a-f]{40}"\)\)',
                                    f'("{version}", "{tag}", "{commit}"))', 'checks.py subject assertion'))
     return digest
 
@@ -246,7 +251,9 @@ def known_evidence(slot_id, flag):
             any(word in context for word in ('polling', '폴링'))
             or '간격' in context and any(word in context for word in ('Config/default', '화면'))):
         return POLL + SUFFIX
-    if text == '60초' and slot_id.startswith('alertmanager-config-autosync-') and 'PollInterval' in context:
+    if text == '60초' and slot_id.startswith('alertmanager-config-autosync-') and (
+            any(word in context for word in ('PollInterval', 'config_poll_interval', '폴링 주기'))
+            or '동기화 루프' in context and '기본 60초' in context):
         return AMPOLL + SUFFIX
     if text == '30초' and slot_id.startswith('git-sync-job-dispatch-') and 'timeout' in context and 'Jobs' in context:
         return JOBS + SUFFIX

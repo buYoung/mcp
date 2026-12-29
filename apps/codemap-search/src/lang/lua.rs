@@ -30,6 +30,35 @@ fn tags_query() -> &'static Query {
     })
 }
 
+fn lua_require_lhs_alias(call_node: Node<'_>, source: &[u8]) -> Option<String> {
+    let expr_list = call_node.parent()?;
+    if expr_list.kind() != "expression_list" {
+        return None;
+    }
+    let expr_idx = (0..expr_list.named_child_count()).find(|&idx| {
+        expr_list
+            .named_child(idx as u32)
+            .is_some_and(|c| c.id() == call_node.id())
+    })?;
+    let assignment = expr_list.parent()?;
+    if assignment.kind() != "assignment_statement" {
+        return None;
+    }
+    let var_list = (0..assignment.named_child_count())
+        .filter_map(|idx| assignment.named_child(idx as u32))
+        .find(|c| c.kind() == "variable_list")?;
+    let target = var_list.named_child(expr_idx as u32)?;
+    if target.kind() != "identifier" {
+        return None;
+    }
+    target
+        .utf8_text(source)
+        .ok()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
 fn range_for_node(node: Node<'_>) -> CodeRange {
     let start = node.start_position();
     let end = node.end_position();
@@ -236,7 +265,7 @@ impl LanguageSpec for LuaSpec {
             .rsplit('/')
             .find(|part| !part.is_empty())
             .unwrap_or(&source_path);
-        let local_name = tail
+        let default_name = tail
             .rsplit_once('.')
             .map(
                 |(stem, extension)| {
@@ -249,6 +278,7 @@ impl LanguageSpec for LuaSpec {
             )
             .unwrap_or(tail)
             .to_string();
+        let local_name = lua_require_lhs_alias(node, source).unwrap_or(default_name);
         let source_path = if name == "dofile"
             && !source_path.starts_with("./")
             && !source_path.starts_with("../")

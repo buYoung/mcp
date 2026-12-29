@@ -18,7 +18,7 @@ SOURCE_DIR_NAME = TARGET["source_dir_name"]
 TARGET_FORBIDDEN_WORD = TARGET["forbidden_word"]
 GRADING_SUBJECT = TARGET["grading_subject"]
 DATASET_MANIFEST_SHA256 = TARGET["dataset_manifest_sha256"]
-TARGET_LOCK_SHA256 = "46080d0116832c07498f2d6d631469900b0c68ac4c9ca65322517c2ff17da2b2"
+TARGET_LOCK_SHA256 = "b3e94c6fe357415ac201b61e4fda2c960970000bb836d6a61f39d96aba88c6fc"
 QUESTION_IDS = TARGET["question_ids"]
 REPETITIONS = 3
 MEASUREMENT_MODES = ("direct",)
@@ -109,9 +109,9 @@ def load_profile() -> dict:
     require(tuple(profile["arm_ids"]) == ARM_IDS and profile["repetitions"] == REPETITIONS, "문항별 반복 계획 변경")
     require(tuple(profile["measurement_modes"]) == MEASUREMENT_MODES, "측정 모드 계약 변경")
     require(profile["concurrency"] == 4 and type(profile["seed"]) is int, "route 동시 실행 수/seed 변경")
-    require(profile["solver"] == {"model": "claude-opus-5-5", "reasoning_effort": "medium"}, "풀이 모델 계약 변경")
+    require(profile["solver"] == {"model": "claude-opus-5-6", "reasoning_effort": "medium"}, "풀이 모델 계약 변경")
     require(profile["solver_choices"] == [
-        {"model": "claude-opus-5-5", "name": "Claude Opus 5.5", "backend": "claude_code", "reasoning_effort": "medium", "measurement_mode": "direct"},
+        {"model": "claude-opus-5-6", "name": "Claude Opus 5.6", "backend": "claude_code", "reasoning_effort": "medium", "measurement_mode": "direct"},
     ], "풀이 모델 선택 계약 변경")
     require(profile["grader"] == {"model": "gpt-6.2-astra", "reasoning_effort": "high"}, "채점 모델 계약 변경")
     require(profile["limits"] is None and "token_limit_basis" not in profile

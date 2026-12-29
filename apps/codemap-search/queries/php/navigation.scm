@@ -14,7 +14,4 @@
 (variadic_parameter) @local.scope
 (static_variable_declaration) @local.scope
 
-(qualified_name) @local.reference
-(relative_name) @local.reference
-(class_constant_access_expression) @local.reference
 

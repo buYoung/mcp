@@ -287,6 +287,16 @@
           "endCol": 30
         },
         "scopeId": 2900031
+      },
+      {
+        "name": "UserService",
+        "range": {
+          "startLine": 30,
+          "startCol": 5,
+          "endLine": 30,
+          "endCol": 22
+        },
+        "scopeId": 2900031
       }
     ],
     "references": [],

@@ -35,6 +35,7 @@ pub(super) fn compute_with_resolver(
     output: &LiveOutput,
     byte_cap: usize,
     shared: Option<&super::SharedTrailerContext<'_, '_>>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
 ) -> Option<super::ComputedTrailer> {
     let byte_cap = byte_cap.min(TRAILER_BYTE_CAP);
     // Room for the closing omission line is kept whenever a function line is added.
@@ -59,6 +60,7 @@ pub(super) fn compute_with_resolver(
             ctx.files,
             ctx.resolver,
             Some(ctx.rust_crates),
+            prechecked,
         );
     }
     let root = crate::workspace::root_dir().ok()?;
@@ -92,6 +94,7 @@ pub(super) fn compute_with_resolver(
         &source_files,
         &resolver,
         None,
+        prechecked,
     )
 }
 
@@ -107,6 +110,7 @@ fn trailer_in_context<'a>(
     source_files: &'a [std::sync::Arc<ExtractedFile>],
     resolver: &crate::callers::resolution::SourceResolver<'a>,
     shared_crates: Option<&std::cell::OnceCell<crate::callers::RustCrateGraph>>,
+    prechecked: Option<&super::diagnostics::PrecheckedFile>,
 ) -> Option<super::ComputedTrailer> {
     let source_path = root.join(path);
     // Files the index never parses for declarations have no callers to report.
@@ -130,21 +134,34 @@ fn trailer_in_context<'a>(
         .or_else(|| source_files.iter().find(|file| file.file_path == path))
         .map(|file| &**file);
     // Stale or unindexed files would attribute callers to the wrong lines.
-    if let Some(reason) =
-        super::diagnostics::unavailable_reason(indexed, &source_path, snapshot.flows().digest(path))
-    {
+    let unavailable = match prechecked {
+        Some(checked) => checked.reason.clone(),
+        None => super::diagnostics::unavailable_reason(
+            indexed,
+            &source_path,
+            snapshot.flows().digest(path),
+        ),
+    };
+    if let Some(reason) = unavailable {
         return Some(super::ComputedTrailer::fixed(unavailable_line(&reason)));
     }
     let file = indexed?;
-    let functions: Vec<_> = file
+    let is_python = path.ends_with(".py");
+    let matching_functions: Vec<_> = file
         .symbols
         .iter()
         .filter(|symbol| {
-            callable(symbol)
+            (callable(symbol) || (is_python && symbol.kind == "class"))
                 && symbol.range.start_line <= end
                 && start <= symbol.range.end_line_inclusive()
                 && !filter.is_excluded(path, &symbol.range)
         })
+        .collect();
+    let skipped_functions = matching_functions
+        .len()
+        .saturating_sub(FUNCTION_LOOKUP_LIMIT);
+    let functions: Vec<_> = matching_functions
+        .into_iter()
         .take(FUNCTION_LOOKUP_LIMIT)
         .collect();
     if functions.is_empty() {
@@ -203,9 +220,9 @@ fn trailer_in_context<'a>(
     )?;
     let rows = format_target_rows(path, (start, end), &targets, &annotations);
     let is_partial = annotations.is_partial();
-    let text = render_rows(&rows, is_partial, byte_cap)?;
+    let text = render_rows(&rows, is_partial, skipped_functions, byte_cap)?;
     Some(super::ComputedTrailer::resizable(text, move |cap| {
-        render_rows(&rows, is_partial, cap)
+        render_rows(&rows, is_partial, skipped_functions, cap)
     }))
 }
 
@@ -277,7 +294,7 @@ fn trailer_text(
     byte_cap: usize,
 ) -> Option<String> {
     let rows = format_target_rows(path, window, functions, annotations);
-    render_rows(&rows, annotations.is_partial(), byte_cap)
+    render_rows(&rows, annotations.is_partial(), 0, byte_cap)
 }
 
 /// Per-function formatted caller lines for `functions` overlapping `(start, end)`.
@@ -389,7 +406,12 @@ fn format_target_rows(
     rows
 }
 
-fn render_rows(rows: &[String], is_partial: bool, byte_cap: usize) -> Option<String> {
+fn render_rows(
+    rows: &[String],
+    is_partial: bool,
+    _skipped_functions: usize,
+    byte_cap: usize,
+) -> Option<String> {
     let reserve = omission_line(FUNCTION_LOOKUP_LIMIT).len()
         + if is_partial { PARTIAL_LINE.len() } else { 0 };
     let mut text = String::from(HEADER);

@@ -190,6 +190,16 @@
   },
   "calls": [
     {
+      "name": "UserService",
+      "range": {
+        "startLine": 5,
+        "startCol": 31,
+        "endLine": 5,
+        "endCol": 48
+      },
+      "scopeId": 400009
+    },
+    {
       "name": "save",
       "receiver": "user",
       "range": {

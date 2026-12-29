@@ -911,17 +911,20 @@ impl ImplementationIndex {
             self.files[file].file_path == path && super::resolve::encloses(&typ.range, &call.range)
         });
         let allows_static = is_inside || call.receiver_kind == ReceiverKind::Type;
-        let own = self.named_methods(owner, call, is_inside, allows_static);
-        if !own.is_empty() {
-            return (own.len() == 1
-                && !self.inherits_overload(
-                    owner,
-                    own[0],
-                    call,
-                    allows_static,
-                    ancestors_by_owner,
-                ))
-            .then(|| (own[0], Vec::new()));
+        let skip_own = call.receiver_kind == ReceiverKind::Base && is_inside;
+        if !skip_own {
+            let own = self.named_methods(owner, call, is_inside, allows_static);
+            if !own.is_empty() {
+                return (own.len() == 1
+                    && !self.inherits_overload(
+                        owner,
+                        own[0],
+                        call,
+                        allows_static,
+                        ancestors_by_owner,
+                    ))
+                .then(|| (own[0], Vec::new()));
+            }
         }
         let mut candidates = Vec::new();
         let mut evidence = Vec::new();
@@ -934,6 +937,16 @@ impl ImplementationIndex {
         }
         candidates.sort_unstable();
         candidates.dedup();
+        if call.receiver_kind == ReceiverKind::Base && candidates.len() > 1 {
+            let concrete: Vec<usize> = candidates
+                .iter()
+                .copied()
+                .filter(|id| !self.methods[*id].declaration.is_abstract)
+                .collect();
+            if concrete.len() == 1 {
+                return Some((concrete[0], evidence));
+            }
+        }
         (candidates.len() == 1).then(|| (candidates[0], evidence))
     }
 

@@ -13,9 +13,9 @@ cache=$1 tag=${2:?tag given to bench_ops.py inputs}
 shift 2
 if [ $# -eq 0 ]; then
   case "$BENCH_CLIENT" in
-    pi) set -- gpt-6.2-sol claude-opus-5-5 ;;
+    pi) set -- gpt-6.2-sol claude-opus-5-6 ;;
     codex) set -- gpt-6.2-sol ;;
-    claude) set -- claude-opus-5-5 ;;
+    claude) set -- claude-opus-5-6 ;;
   esac
 fi
 IN=$CODEMAP_BENCH_CACHE/operator-input

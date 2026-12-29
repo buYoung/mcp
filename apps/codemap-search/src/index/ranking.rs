@@ -4,9 +4,11 @@ use crate::parser::{ExtractedFile, ExtractedLiteral, ExtractedSymbol, QueryToken
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, ConstScoreQuery, Occur, Query, QueryParser, RegexQuery};
-use tantivy::schema::{Field, Value};
-use tantivy::{DocAddress, TantivyDocument};
+use tantivy::query::{
+    BooleanQuery, ConstScoreQuery, Occur, Query, QueryParser, RegexQuery, TermQuery,
+};
+use tantivy::schema::{Field, IndexRecordOption, Value};
+use tantivy::{DocAddress, TantivyDocument, Term};
 
 /// Runs a query-parse attempt and converts a panic into `None`. tantivy 0.26's
 /// query grammar `panic!`s instead of returning `Err` on some adversarial inputs
@@ -31,6 +33,13 @@ fn parse_query_catching_panic(
 /// defining sources out of the top ranks; implementations should surface first (the test
 /// files stay in the results, just lower).
 const TEST_PATH_SCORE_WEIGHT: f32 = 0.3;
+/// Lowercase path tokens excluded in the secondary implementation recall pool when the query
+/// does not ask for tests. Evaluated as O(1) TermQueries on `file_path_parts_field` instead of
+/// a large FST RegexQuery over `file_path_field`.
+const TEST_PATH_TERMS: &[&str] = &[
+    "test", "tests", "testing", "bench", "benches", "mock", "mocks", "fixture", "fixtures",
+    "testdata", "e2e", "spec", "specs", "stories",
+];
 /// Post-rank multiplier for files under `examples/` or `example/` directories unless the query
 /// explicitly requests an example or targets the example's path or symbol directly.
 const EXAMPLE_PATH_SCORE_WEIGHT: f32 = 0.3;
@@ -493,9 +502,23 @@ fn should_supplement_qualified_query(query: &QueryTokens) -> bool {
 /// True for paths that look like test/bench scaffolding rather than implementation.
 fn is_test_like_path(path: &str) -> bool {
     let lower = path.to_lowercase();
-    let in_test_dir = ["tests/", "test/", "benches/", "bench/", "__tests__/"]
-        .iter()
-        .any(|dir| lower.starts_with(dir) || lower.contains(&format!("/{dir}")));
+    let in_test_dir = [
+        "tests/",
+        "test/",
+        "testing/",
+        "benches/",
+        "bench/",
+        "__tests__/",
+        "mocks/",
+        "mock/",
+        "__mocks__/",
+        "fixtures/",
+        "fixture/",
+        "testdata/",
+        "e2e/",
+    ]
+    .iter()
+    .any(|dir| lower.starts_with(dir) || lower.contains(&format!("/{dir}")));
     let file_name = lower.rsplit('/').next().unwrap_or(&lower);
     let stem = file_name.split('.').next().unwrap_or(file_name);
     in_test_dir
@@ -508,8 +531,12 @@ fn is_test_like_path(path: &str) -> bool {
         || stem.ends_with("_test_helpers")
         || stem.ends_with("_spec")
         || stem.ends_with("_specs")
+        || stem.ends_with("_mock")
+        || stem.ends_with("_mocks")
         || file_name.contains(".test.")
         || file_name.contains(".spec.")
+        || file_name.contains(".mock.")
+        || file_name.contains(".stories.")
 }
 
 /// True when the query explicitly asks for tests, specs, or benchmarks.
@@ -1080,10 +1107,14 @@ impl SearcherHandle {
             && candidates
                 .iter()
                 .any(|candidate| is_example_path(&candidate.file_path));
-        if is_general_query && (has_auxiliary || has_demoted_example) {
+        let has_demoted_test = !query_requests_tests(&query_tokens)
+            && candidates
+                .iter()
+                .any(|candidate| is_test_like_path(&candidate.file_path));
+        if is_general_query && (has_auxiliary || has_demoted_example || has_demoted_test) {
             // The primary pool remains intact. This second pool prevents repeated generated
-            // declarations, locale keys, and `examples/` files from exhausting recall before
-            // post-ranking runs.
+            // declarations, locale keys, tests/mocks, and `examples/` files from exhausting
+            // recall before post-ranking runs.
             let mut clauses: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Must, query.box_clone())];
             if has_auxiliary {
                 let auxiliary =
@@ -1095,6 +1126,15 @@ impl SearcherHandle {
                 let examples = RegexQuery::from_pattern(EXAMPLE_PATH_PATTERN, self.file_path_field)
                     .map_err(|error| error.to_string())?;
                 clauses.push((Occur::MustNot, Box::new(examples)));
+            }
+            if has_demoted_test {
+                for term in TEST_PATH_TERMS {
+                    let query = TermQuery::new(
+                        Term::from_field_text(self.file_path_parts_field, term),
+                        IndexRecordOption::Basic,
+                    );
+                    clauses.push((Occur::MustNot, Box::new(query)));
+                }
             }
             let implementation_query = BooleanQuery::new(clauses);
             for (score, address) in searcher

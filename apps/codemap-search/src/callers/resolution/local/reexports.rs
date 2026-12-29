@@ -68,9 +68,11 @@ impl<'a> SourceResolver<'a> {
         if depth > REEXPORT_DEPTH || !visited.insert((module.file_path.clone(), name.to_string())) {
             return Vec::new();
         }
-        if module.symbols.iter().any(|symbol| {
-            symbol.name == name && symbol.owner.is_none() && is_top_level(module, symbol)
-        }) {
+        if name != "default"
+            && module.symbols.iter().any(|symbol| {
+                symbol.name == name && symbol.owner.is_none() && is_top_level(module, symbol)
+            })
+        {
             return vec![ExportOrigin {
                 file: module,
                 name: name.to_string(),
@@ -102,18 +104,37 @@ impl<'a> SourceResolver<'a> {
                     .iter()
                     .find(|export| export.exported.as_deref() == Some(name))
                 {
+                    if export.module.is_none()
+                        && module.symbols.iter().any(|symbol| {
+                            symbol.name == export.original
+                                && symbol.owner.is_none()
+                                && is_top_level(module, symbol)
+                        })
+                    {
+                        return vec![ExportOrigin {
+                            file: module,
+                            name: export.original.clone(),
+                        }];
+                    }
                     let next = match &export.module {
                         Some(specifier) => self
                             .script_module(&module.file_path, specifier)
                             .map(|file| (file, export.original.clone())),
-                        // `export { original as name }` of an imported binding.
+                        // `export { original as name }` or `export default original` of an imported binding.
                         None => only_binding(imports, &export.original)
                             .flatten()
-                            .filter(|import| import.kind == ImportKind::Named)
+                            .filter(|import| {
+                                matches!(import.kind, ImportKind::Named | ImportKind::Default)
+                            })
                             .and_then(|import| {
                                 let file = self
                                     .script_module(&module.file_path, import.source.as_deref()?)?;
-                                Some((file, import.imported_name.clone()?))
+                                let target_name = if import.kind == ImportKind::Default {
+                                    "default".to_string()
+                                } else {
+                                    import.imported_name.clone()?
+                                };
+                                Some((file, target_name))
                             }),
                     };
                     return next
@@ -122,13 +143,15 @@ impl<'a> SourceResolver<'a> {
                         })
                         .unwrap_or_default();
                 }
-                stars = exports
-                    .iter()
-                    .filter(|export| export.exported.is_none())
-                    .filter_map(|export| {
-                        self.script_module(&module.file_path, export.module.as_deref()?)
-                    })
-                    .collect();
+                if name != "default" {
+                    stars = exports
+                        .iter()
+                        .filter(|export| export.exported.is_none())
+                        .filter_map(|export| {
+                            self.script_module(&module.file_path, export.module.as_deref()?)
+                        })
+                        .collect();
+                }
             }
             "python" => {
                 match only_binding(imports, name) {
@@ -222,9 +245,6 @@ fn script_exports(source: &Source) -> Vec<ScriptExport> {
                     .child_by_field_name("alias")
                     .and_then(|node| text(node, source))
                     .unwrap_or(original);
-                if original == "default" || exported == "default" {
-                    continue;
-                }
                 exports.push(ScriptExport {
                     exported: Some(exported.to_string()),
                     original: original.to_string(),
@@ -241,6 +261,30 @@ fn script_exports(source: &Source) -> Vec<ScriptExport> {
                 original: String::new(),
                 module,
             });
+        } else if module.is_none() && {
+            let mut raw = statement.walk();
+            let is_default = statement
+                .children(&mut raw)
+                .any(|child| !child.is_named() && child.kind() == "default");
+            is_default
+        } {
+            let default_target = statement
+                .child_by_field_name("declaration")
+                .and_then(|decl| decl.child_by_field_name("name"))
+                .and_then(|name| text(name, source))
+                .or_else(|| {
+                    statement
+                        .child_by_field_name("value")
+                        .filter(|value| value.kind() == "identifier")
+                        .and_then(|ident| text(ident, source))
+                });
+            if let Some(original) = default_target {
+                exports.push(ScriptExport {
+                    exported: Some("default".to_string()),
+                    original: original.to_string(),
+                    module: None,
+                });
+            }
         }
     }
     exports

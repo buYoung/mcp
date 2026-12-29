@@ -67,8 +67,8 @@
   ],
   "imports": [
     {
-      "localName": "repo",
-      "importedName": "repo",
+      "localName": "repo_module",
+      "importedName": "repo_module",
       "source": "./repo",
       "kind": "named",
       "range": {

@@ -3,7 +3,10 @@ use std::sync::OnceLock;
 
 use tree_sitter::{Language, Node, Query};
 
-use super::{generic_find_owner, has_annotation, path_indicates_test, LanguageSpec};
+use super::{
+    generic_find_owner, has_annotation, is_inside_function, path_indicates_test, LanguageSpec,
+    NameDecision,
+};
 use crate::parser::{CodeRange, ImportEntry, ImportKind};
 
 const QUERY_STR: &str = concat!(
@@ -44,6 +47,31 @@ fn declaration_text<'a>(node: Node<'_>, source: &'a [u8]) -> &'a str {
     node.utf8_text(source).unwrap_or_default()
 }
 
+fn declaration_header<'a>(node: Node<'_>, source: &'a [u8]) -> &'a str {
+    let start = node.start_byte();
+    let end = node
+        .child_by_field_name("body")
+        .or_else(|| {
+            let mut cursor = node.walk();
+            let found = node.named_children(&mut cursor).find(|c| {
+                matches!(
+                    c.kind(),
+                    "function_body"
+                        | "class_body"
+                        | "enum_class_body"
+                        | "protocol_body"
+                        | "computed_property"
+                )
+            });
+            found
+        })
+        .map_or(node.end_byte(), |body| body.start_byte());
+    source
+        .get(start..end)
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .unwrap_or_default()
+}
+
 pub(crate) struct SwiftSpec;
 
 impl LanguageSpec for SwiftSpec {
@@ -71,6 +99,26 @@ impl LanguageSpec for SwiftSpec {
         true
     }
 
+    fn name_for_capture(
+        &self,
+        capture_name: &str,
+        node: Node<'_>,
+        _kind: &str,
+        _ext: &str,
+        _source: &[u8],
+        _asm_meta_kind_text: &Option<String>,
+    ) -> Option<NameDecision> {
+        if capture_name == "symbol.property"
+            && is_inside_function(
+                node,
+                &["function_declaration", "init_declaration", "lambda_literal"],
+            )
+        {
+            return Some(NameDecision::Skip);
+        }
+        None
+    }
+
     fn refine_kind(&self, capture_name: &str, node: Node<'_>, kind: &'static str) -> &'static str {
         if capture_name != "symbol.swift_type" {
             return kind;
@@ -93,7 +141,8 @@ impl LanguageSpec for SwiftSpec {
         source: &[u8],
     ) -> Option<Vec<ImportEntry>> {
         let text = declaration_text(node, source).trim();
-        let body = text.strip_prefix("import ")?.trim();
+        let (_, after_import) = text.split_once("import ")?;
+        let body = after_import.trim();
         let body = [
             "typealias ",
             "struct ",
@@ -121,7 +170,14 @@ impl LanguageSpec for SwiftSpec {
     }
 
     fn is_import_line(&self, line: &str) -> bool {
-        line.trim_start().starts_with("import ")
+        let trimmed = line.trim_start();
+        trimmed.starts_with("import ")
+            || trimmed.starts_with("@testable import ")
+            || trimmed.starts_with("public import ")
+            || trimmed.starts_with("internal import ")
+            || trimmed.starts_with("package import ")
+            || trimmed.starts_with("private import ")
+            || trimmed.starts_with("fileprivate import ")
     }
 
     fn is_test(
@@ -135,8 +191,11 @@ impl LanguageSpec for SwiftSpec {
     ) -> bool {
         path_indicates_test(file_path)
             || file_path.contains("Tests/")
-            || name.starts_with("test")
             || has_annotation(node, "Test", source)
+            || (name.starts_with("test")
+                && name.len() > 4
+                && name.as_bytes()[4].is_ascii_uppercase()
+                && file_path.ends_with("Tests.swift"))
     }
 
     fn is_exported(
@@ -147,8 +206,9 @@ impl LanguageSpec for SwiftSpec {
         source: &[u8],
         _exported_names: &HashSet<String>,
     ) -> bool {
-        let text = declaration_text(node, source);
-        text.split(|character: char| character.is_whitespace() || character == '(')
+        let header = declaration_header(node, source);
+        header
+            .split(|character: char| character.is_whitespace() || character == '(')
             .any(|token| matches!(token, "public" | "open"))
     }
 
@@ -159,8 +219,8 @@ impl LanguageSpec for SwiftSpec {
         docstring: &Option<String>,
         _comments_text: &str,
     ) -> bool {
-        let text = declaration_text(node, source).to_ascii_lowercase();
-        (text.contains("@available") && text.contains("deprecated"))
+        let header = declaration_header(node, source).to_ascii_lowercase();
+        (header.contains("@available") && header.contains("deprecated"))
             || docstring
                 .as_ref()
                 .is_some_and(|docstring| docstring.contains("@deprecated"))

@@ -44,18 +44,42 @@ fn get_java_static_collection_query() -> &'static Query {
 
 /// Java: a declaration is part of the public API iff its `modifiers` include `public`.
 /// (Java defaults to package-private, so visibility must be explicit.)
+fn java_is_interface_member(mut node: Node) -> bool {
+    while let Some(parent) = node.parent() {
+        if matches!(
+            parent.kind(),
+            "interface_declaration" | "annotation_type_declaration"
+        ) {
+            return true;
+        }
+        if matches!(
+            parent.kind(),
+            "class_declaration" | "enum_declaration" | "record_declaration"
+        ) {
+            return false;
+        }
+        node = parent;
+    }
+    false
+}
+
 fn java_is_public(node: Node) -> bool {
+    let mut has_private = false;
     for i in 0..node.child_count() {
         let child = node.child(i).unwrap();
         if child.kind() == "modifiers" {
             for j in 0..child.child_count() {
-                if child.child(j).unwrap().kind() == "public" {
+                let kind = child.child(j).unwrap().kind();
+                if kind == "public" {
                     return true;
+                }
+                if kind == "private" {
+                    has_private = true;
                 }
             }
         }
     }
-    false
+    !has_private && java_is_interface_member(node)
 }
 
 /// Java test detection: a `@Test` annotation, or a conventional test-class filename

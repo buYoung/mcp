@@ -292,6 +292,15 @@
     },
     "calls": [
       {
+        "name": "deprecated",
+        "range": {
+          "startLine": 15,
+          "startCol": 5,
+          "endLine": 15,
+          "endCol": 16
+        }
+      },
+      {
         "name": "fetch",
         "receiver": "Repository()",
         "range": {

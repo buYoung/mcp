@@ -68,9 +68,9 @@ def private_root(folder: Path) -> Path:
 
 
 def requested_model(provider: str, model: str) -> str:
-    # Pinned bridge 0.13.1 models.ts: Opus 5.5 is in MEASURED_ONE_M.
+    # Pinned bridge 0.14.17 policy.ts: Opus 5.6 is in MEASURED_ONE_M.
     if provider == "claude-bridge":
-        require(model == "claude-opus-5-5", "unreviewed Claude runtime model mapping")
+        require(model == "claude-opus-5-6", "unreviewed Claude runtime model mapping")
         return model + "[1m]"
     return model
 
@@ -85,7 +85,7 @@ def local_endpoint_url(value: str) -> str:
 
 
 def write_models(agent_dir: Path, provider: str, *, local_endpoint: str | None = None) -> None:
-    models = {"providers": {provider: {"apiKey": "$" + TOKEN_ENV}}} if provider == "openai-codex" else {}
+    models = {"providers": {provider: {"apiKey": "$" + TOKEN_ENV}} if provider == "openai-codex" else {}}
     if local_endpoint is not None:
         require(provider == "openai-codex", "models.json endpoint seam is openai-codex only")
         models["providers"][provider]["baseUrl"] = local_endpoint_url(local_endpoint)
@@ -95,7 +95,7 @@ def write_models(agent_dir: Path, provider: str, *, local_endpoint: str | None =
 
 def validate_models(agent_dir: Path, provider: str, *, local_endpoint: str | None = None) -> None:
     # Exact allowlist also prevents api/provider/model overrides from bypassing the pinned transport.
-    expected = {"providers": {provider: {"apiKey": "$" + TOKEN_ENV}}} if provider == "openai-codex" else {}
+    expected = {"providers": {provider: {"apiKey": "$" + TOKEN_ENV}} if provider == "openai-codex" else {}}
     if local_endpoint is not None:
         require(provider == "openai-codex", "models.json endpoint seam is openai-codex only")
         expected["providers"][provider]["baseUrl"] = local_endpoint_url(local_endpoint)
@@ -175,7 +175,7 @@ def capabilities() -> dict:
         help_text = probes["help"]["output"]
         models = {tuple(line.split()[:2]) for line in probes["models"]["output"].splitlines()}
         require({("openai-codex", "gpt-6.2-sol"), ("openai-codex", "gpt-6.2-astra"),
-                 ("claude-bridge", "claude-opus-5-5")} <= models, "pinned pi 모델 목록 누락")
+                 ("claude-bridge", "claude-opus-5-6")} <= models, "pinned pi 모델 목록 누락")
         require(probes["private_auth_reference"]["output"].strip() == "ready", "private pi auth reference 오류")
         require("--no-mcp" in probes["mcp_adapter_help"]["output"], "pi MCP option 누락")
     flags = ["--no-tools", "--no-mcp", "--no-extensions", "--no-approve", "--offline", "--session-dir", "--thinking"]

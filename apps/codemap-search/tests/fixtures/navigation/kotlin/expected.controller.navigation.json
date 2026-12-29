@@ -110,7 +110,7 @@
                 "parameters": [
                   "String"
                 ],
-                "returnType": "",
+                "returnType": "ResponseEntity<Receipt>",
                 "qualifiers": "",
                 "isAbstract": false,
                 "isStatic": false,

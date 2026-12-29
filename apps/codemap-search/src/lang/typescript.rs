@@ -314,6 +314,23 @@ impl LanguageSpec for TypeScriptSpec {
         }
     }
 
+    fn symbol_kind_for_capture(
+        &self,
+        capture_name: &str,
+        node: Node<'_>,
+        source: &[u8],
+        default_kind: &'static str,
+    ) -> String {
+        let refined = self.refine_kind(capture_name, node, default_kind);
+        if capture_name == "symbol.variable"
+            && refined == "variable"
+            && is_react_component_wrapper(node, source)
+        {
+            return "fn".to_string();
+        }
+        refined.to_string()
+    }
+
     fn docstring_anchor<'a>(&self, node: Node<'a>) -> Node<'a> {
         if let Some(parent) = node.parent() {
             if parent.kind() == "export_statement" {
@@ -344,16 +361,39 @@ impl LanguageSpec for TypeScriptSpec {
     }
 
     fn owner_type_container_kinds(&self, _ext: &str) -> &'static [&'static str] {
-        &["class_declaration", "abstract_class_declaration"]
+        &[
+            "class_declaration",
+            "abstract_class_declaration",
+            "interface_declaration",
+        ]
     }
 
     fn owner_passthrough_kinds(&self, _ext: &str) -> &'static [&'static str] {
         &[
             "class_body",
+            "interface_body",
+            "object_type",
             "statement_block",
             "internal_module",
             "module",
             "namespace",
         ]
     }
+}
+
+pub(super) fn is_react_component_wrapper(node: Node<'_>, source: &[u8]) -> bool {
+    let Some(value) = node.child_by_field_name("value") else {
+        return false;
+    };
+    if value.kind() != "call_expression" {
+        return false;
+    }
+    let Some(func) = value.child_by_field_name("function") else {
+        return false;
+    };
+    let Ok(callee) = func.utf8_text(source) else {
+        return false;
+    };
+    let leaf = callee.trim().rsplit('.').next().unwrap_or("").trim();
+    matches!(leaf, "memo" | "forwardRef" | "lazy")
 }

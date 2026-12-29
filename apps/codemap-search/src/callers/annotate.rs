@@ -304,6 +304,13 @@ fn precise_navigation_callers(
         });
     }
     let is_rust_target = target_file_path.ends_with(".rs");
+    let is_script_target =
+        crate::lang::spec_for_path(Path::new(target_file_path)).is_some_and(|spec| {
+            matches!(
+                spec.language_name(),
+                "typescript" | "javascript" | "vue" | "astro" | "svelte"
+            )
+        });
     let rust_crate_local = is_rust_target
         && rust_crates.is_some()
         && resolver.is_rust_crate_local_symbol(target_file_path, target);
@@ -330,8 +337,12 @@ fn precise_navigation_callers(
     // this exact source definition, including through conditional reexports.
     let mut relevant_names = HashSet::from([target.name.as_str()]);
     let mut is_alias_limited = false;
-    if is_rust_target {
+    if is_rust_target || is_script_target {
         let mut checked_names: HashSet<&str> = HashSet::new();
+        let target_stem = Path::new(target_file_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
         for round in 0..16 {
             let before = relevant_names.len();
             let new_names: Vec<&str> = relevant_names
@@ -352,7 +363,18 @@ fn precise_navigation_callers(
                 None => Box::new(snapshot.iter().map(|file| &**file)),
             };
             for import in import_files
-                .filter(|file| file.file_path.ends_with(".rs") && can_reach_target(&file.file_path))
+                .filter(|file| {
+                    if is_rust_target {
+                        file.file_path.ends_with(".rs") && can_reach_target(&file.file_path)
+                    } else {
+                        crate::lang::spec_for_path(Path::new(&file.file_path)).is_some_and(|spec| {
+                            matches!(
+                                spec.language_name(),
+                                "typescript" | "javascript" | "vue" | "astro" | "svelte"
+                            )
+                        })
+                    }
+                })
                 .filter_map(|file| file.navigation.as_ref())
                 .flat_map(|navigation| &navigation.imports)
             {
@@ -368,6 +390,40 @@ fn precise_navigation_callers(
                         break;
                     }
                     relevant_names.insert(import.local_name.as_str());
+                }
+            }
+            // Round 0 for scripts: also collect default-import aliases referencing this module.
+            if round == 0 && is_script_target && !target_stem.is_empty() {
+                for file in snapshot.iter().filter(|file| {
+                    file.navigation.is_some()
+                        && crate::lang::spec_for_path(Path::new(&file.file_path)).is_some_and(
+                            |spec| {
+                                matches!(
+                                    spec.language_name(),
+                                    "typescript" | "javascript" | "vue" | "astro" | "svelte"
+                                )
+                            },
+                        )
+                }) {
+                    for import in &file.navigation.as_ref().unwrap().imports {
+                        if import.kind == crate::parser::ImportKind::Default
+                            && import
+                                .source
+                                .as_deref()
+                                .is_some_and(|src| src.contains(target_stem))
+                        {
+                            if !relevant_names.contains(import.local_name.as_str())
+                                && relevant_names.len() >= 256
+                            {
+                                is_alias_limited = true;
+                                break;
+                            }
+                            relevant_names.insert(import.local_name.as_str());
+                        }
+                    }
+                    if is_alias_limited {
+                        break;
+                    }
                 }
             }
             if relevant_names.len() == before || is_alias_limited {
@@ -1099,34 +1155,15 @@ fn render_symbol_annotation(
             .unwrap_or_else(|| discover_callees(sym, file_path, index, root))
     };
     if !callees.is_empty() {
-        let unresolved = callees.iter().filter(|callee| callee.is_unresolved).count();
-        if unresolved > 0 {
-            suffix.push_str(&format!("  - _{unresolved} callee(s) unresolved in indexed source; no definition attributed._\n"));
-            if should_list_unresolved {
-                for callee in callees
-                    .iter()
-                    .filter(|callee| callee.is_unresolved)
-                    .take(cfg.callee_list_cap)
-                {
-                    suffix.push_str(&format!("    - {} (unresolved)\n", callee.name));
-                }
-                if unresolved > cfg.callee_list_cap {
-                    suffix.push_str(&format!(
-                        "    - _… {} more unresolved calls not shown._\n",
-                        unresolved - cfg.callee_list_cap
-                    ));
-                }
-            }
-        }
-        let callees: Vec<_> = callees
+        let resolved: Vec<_> = callees
             .iter()
             .filter(|callee| !callee.is_unresolved)
             .collect();
-        let shown = callees.len().min(cfg.callee_list_cap);
+        let shown = resolved.len().min(cfg.callee_list_cap);
         let mut rendered_lines = String::new();
         let mut ambiguous_suppressed = 0usize;
         let mut has_precise = false;
-        for callee in callees.iter().take(shown) {
+        for callee in resolved.iter().take(shown) {
             let def_count = index.function_definition_count(&callee.name);
             if !callee.is_precise
                 && callee.display == callee.name
@@ -1142,10 +1179,10 @@ fn render_symbol_annotation(
                 }
             }
         }
-        // Only emit the block header when at least one actionable callee or a suppressed-count
-        // note will follow it, so a symbol whose callees are all ambiguous doesn't print a bare
-        // header. The header still summarizes what was found.
-        if !rendered_lines.is_empty() || ambiguous_suppressed > 0 || callees.len() > shown {
+        // Emit resolved workspace callees BEFORE unresolved external/stdlib calls so
+        // downstream truncation (`bounded_detail` / annotation byte budgets) never evicts
+        // resolved workspace edges in favor of unresolved noise.
+        if !rendered_lines.is_empty() || ambiguous_suppressed > 0 || resolved.len() > shown {
             if has_precise {
                 suffix.push_str("  - _calls (depth 1, tree-sitter precise where marked; fallback approximate):_\n");
             } else if super::resolution::supports(file_path) {
@@ -1159,11 +1196,32 @@ fn render_symbol_annotation(
                     "    - _… {ambiguous_suppressed} ambiguous callee(s) suppressed (multiple defs — use grep to enumerate)._\n"
                 ));
             }
-            if callees.len() > shown {
+            if resolved.len() > shown {
                 suffix.push_str(&format!(
                     "    - _… {} more not shown._\n",
-                    callees.len() - shown
+                    resolved.len() - shown
                 ));
+            }
+        }
+        let unresolved = callees.iter().filter(|callee| callee.is_unresolved).count();
+        if unresolved > 0 {
+            const UNRESOLVED_LIST_MAX: usize = 12;
+            let unresolved_cap = cfg.callee_list_cap.min(UNRESOLVED_LIST_MAX);
+            suffix.push_str(&format!("  - _{unresolved} callee(s) unresolved in indexed source; no definition attributed._\n"));
+            if should_list_unresolved {
+                for callee in callees
+                    .iter()
+                    .filter(|callee| callee.is_unresolved)
+                    .take(unresolved_cap)
+                {
+                    suffix.push_str(&format!("    - {} (unresolved)\n", callee.name));
+                }
+                if unresolved > unresolved_cap {
+                    suffix.push_str(&format!(
+                        "    - _… {} more unresolved calls not shown._\n",
+                        unresolved - unresolved_cap
+                    ));
+                }
             }
         }
     }
@@ -1444,6 +1502,10 @@ pub(crate) fn annotate_results_with_state(
         Some(index) => resolver.with_implementations(index),
         None => resolver,
     };
+    let rust_crates = requests
+        .iter()
+        .any(|req| !req.is_fallback && req.file_path.ends_with(".rs"))
+        .then(|| super::RustCrateGraph::build(root, snapshot));
     annotate_with_presentation(
         requests,
         snapshot,
@@ -1457,11 +1519,13 @@ pub(crate) fn annotate_results_with_state(
             should_skip_ambiguous_names: false,
             resolver: &resolver,
             call_lookup,
+            rust_crates: rust_crates.as_ref(),
             limits: None,
         },
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn annotate_live_results(
     requests: &[AnnotationRequest<'_>],
     snapshot: &[std::sync::Arc<ExtractedFile>],
@@ -1470,6 +1534,8 @@ pub(crate) fn annotate_live_results(
     root: &Path,
     should_list_unresolved: bool,
     resolver: &super::resolution::SourceResolver<'_>,
+    call_lookup: Option<&super::CallLookup>,
+    rust_crates: Option<&super::RustCrateGraph>,
 ) -> Option<DetailAnnotations> {
     annotate_with_presentation(
         requests,
@@ -1483,7 +1549,8 @@ pub(crate) fn annotate_live_results(
             should_discover_callees: true,
             should_skip_ambiguous_names: false,
             resolver,
-            call_lookup: None,
+            call_lookup,
+            rust_crates,
             limits: None,
         },
     )
@@ -1529,6 +1596,7 @@ pub(crate) fn annotate_live_callers(
             should_skip_ambiguous_names: true,
             resolver,
             call_lookup: None,
+            rust_crates: None,
             limits: Some(limits),
         },
     )
@@ -1545,6 +1613,8 @@ struct AnnotationPresentation<'a, 'source> {
     /// The snapshot's files by recorded call and import names, which narrow the files whose
     /// recorded calls are resolved to the ones that can hold a caller. `limits` brings its own.
     call_lookup: Option<&'a super::CallLookup>,
+    /// Optional workspace Cargo crate graph when `limits` is absent.
+    rust_crates: Option<&'a super::RustCrateGraph>,
     /// Caller-only shortcuts and deadline; search annotations take none.
     limits: Option<LiveCallerLimits<'a>>,
 }
@@ -1564,6 +1634,7 @@ fn annotate_with_presentation(
         should_skip_ambiguous_names,
         resolver,
         call_lookup,
+        rust_crates: presentation_rust_crates,
         limits,
     } = presentation;
     let should_trace_navigation_metrics = tracing::enabled!(tracing::Level::DEBUG);
@@ -1618,7 +1689,10 @@ fn annotate_with_presentation(
                 || lookup_compatible_candidates(&sym.name, file_path, false, &index).len()
                     < cfg.caller_omit_def_threshold)
     };
-    let rust_crates = limits.as_ref().and_then(|limits| limits.rust_crates);
+    let rust_crates = limits
+        .as_ref()
+        .and_then(|limits| limits.rust_crates)
+        .or(presentation_rust_crates);
     let should_read_decorators = limits.is_none();
     let work_items: Vec<(&str, &ExtractedSymbol)> = requests
         .iter()

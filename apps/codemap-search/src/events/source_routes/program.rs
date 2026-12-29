@@ -42,7 +42,7 @@ impl Program {
                             .to_owned();
                     }
                 }
-                if matches!(kind, "import_declaration" | "import_header") {
+                if matches!(kind, "import_declaration" | "import_header" | "import") {
                     let text = source
                         .text(Some(id))
                         .trim_start_matches("import ")
@@ -1072,9 +1072,9 @@ impl Program {
         }
         if matches!(
             normalized.extension().and_then(|v| v.to_str()),
-            Some("js" | "jsx")
+            Some("js" | "jsx" | "mjs" | "cjs")
         ) {
-            for ext in ["ts", "tsx"] {
+            for ext in ["ts", "tsx", "mts", "cts"] {
                 choices.push(
                     normalized
                         .with_extension(ext)

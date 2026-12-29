@@ -53,7 +53,14 @@ impl<'a> SourceResolver<'a> {
             }
             "field_expression" => {
                 let field = function.child_by_field_name("field")?;
-                if field.kind() != "field_identifier" || text(field, &source)? != call.name {
+                let field_name = if field.kind() == "template_method" {
+                    field.child_by_field_name("name")?
+                } else {
+                    field
+                };
+                if field_name.kind() != "field_identifier"
+                    || text(field_name, &source)? != call.name
+                {
                     return None;
                 }
                 let is_arrow = function
@@ -76,7 +83,12 @@ impl<'a> SourceResolver<'a> {
                     }
                     qualified = name;
                 };
-                if name.kind() != "identifier" || text(name, &source)? != call.name {
+                let target_name = if name.kind() == "template_function" {
+                    name.child_by_field_name("name")?
+                } else {
+                    name
+                };
+                if target_name.kind() != "identifier" || text(target_name, &source)? != call.name {
                     return None;
                 }
                 let scope = qualified.child_by_field_name("scope")?;

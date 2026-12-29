@@ -41,7 +41,7 @@ impl<'a> SourceResolver<'a> {
         }
         let imports = &navigation.imports;
         // Candidate files with the name declared there, and the Lua module table holding it.
-        let (candidates, table): (Vec<(&'a ExtractedFile, String)>, Option<String>) =
+        let (candidates, table): (Vec<(&'a ExtractedFile, String)>, Option<LuaModuleReturn>) =
             match (language, call.receiver.as_deref()) {
                 ("python", None) => {
                     let import = python_binding(&source, imports, at, &call.name)?;
@@ -249,12 +249,15 @@ impl<'a> SourceResolver<'a> {
                     if !is_simple_identifier(receiver) || has_parameter(at, &source, receiver) {
                         return None;
                     }
-                    // The nearest declaration of the receiver must be the `require` itself.
+                    // The nearest declaration of the receiver must enclose the `require` itself.
                     let import = only_binding(imports, receiver)??;
                     let binding = nearest_binding(&source, at, receiver)?;
-                    if !(import.range.start_line <= binding.range.start_line
-                        && binding.range.end_line <= import.range.end_line)
-                    {
+                    let encloses_import = binding.range.start_line <= import.range.start_line
+                        && import.range.end_line <= binding.range.end_line;
+                    let import_encloses_binding = import.range.start_line
+                        <= binding.range.start_line
+                        && binding.range.end_line <= import.range.end_line;
+                    if !(encloses_import || import_encloses_binding) {
                         return None;
                     }
                     let module = self.lua_module(import.source.as_deref()?)?;
@@ -296,7 +299,7 @@ impl<'a> SourceResolver<'a> {
                     .symbols
                     .iter()
                     .filter(|symbol| {
-                        symbol.kind == "fn"
+                        (symbol.kind == "fn" || (language == "python" && symbol.kind == "class"))
                             && symbol.name == name
                             && match &table {
                                 None => {
@@ -305,7 +308,13 @@ impl<'a> SourceResolver<'a> {
                                         && (target_file.file_path == file.file_path
                                             || !is_file_private(language, &target_source, symbol))
                                 }
-                                Some(table) => symbol.owner.as_deref() == Some(table.as_str()),
+                                Some(LuaModuleReturn::Named(table)) => {
+                                    symbol.owner.as_deref() == Some(table.as_str())
+                                }
+                                Some(LuaModuleReturn::InlineTable(range)) => {
+                                    range.start_line <= symbol.range.start_line
+                                        && symbol.range.end_line <= range.end_line
+                                }
                             }
                             && current_symbol(&target_source, symbol)
                     })
@@ -1408,8 +1417,13 @@ fn nearest_binding<'s>(source: &'s Source, at: Node, name: &str) -> Option<&'s L
         .map(|(_, binding)| binding)
 }
 
-/// The local table a Lua module file returns, as in `return M`.
-fn returned_table(source: &Source) -> Option<String> {
+enum LuaModuleReturn {
+    Named(String),
+    InlineTable(crate::parser::CodeRange),
+}
+
+/// The local table a Lua module file returns (`return M` or inline `return { fn = ... }`).
+fn returned_table(source: &Source) -> Option<LuaModuleReturn> {
     let root = source.syntax.tree.root_node();
     let mut cursor = root.walk();
     let statement = root
@@ -1425,9 +1439,20 @@ fn returned_table(source: &Source) -> Option<String> {
     let [value] = values.as_slice() else {
         return None;
     };
-    (value.kind() == "identifier")
-        .then(|| text(*value, source).map(str::to_string))
-        .flatten()
+    if value.kind() == "identifier" {
+        return text(*value, source).map(|name| LuaModuleReturn::Named(name.to_string()));
+    }
+    if value.kind() == "table_constructor" {
+        let start = value.start_position();
+        let end = value.end_position();
+        return Some(LuaModuleReturn::InlineTable(crate::parser::CodeRange {
+            start_line: start.row + 1,
+            start_col: start.column + 1,
+            end_line: end.row + 1,
+            end_col: end.column + 1,
+        }));
+    }
+    None
 }
 
 /// The package a Kotlin file declares.
@@ -1442,16 +1467,20 @@ pub(super) fn package_of(file: &ExtractedFile) -> Option<String> {
         .find(|namespace| !namespace.is_empty())
 }
 
-/// A SwiftPM module is the directory below `Sources/<Module>/`; elsewhere the directory.
+/// A SwiftPM module is the directory below `Sources/<Module>/` or `Tests/<Module>/`;
+/// elsewhere use the top-level directory so Xcode folder hierarchies stay grouped.
 pub(super) fn swift_module(path: &str) -> String {
-    if let Some((prefix, rest)) = path.split_once("Sources/") {
-        if let Some((module, _)) = rest.split_once('/') {
-            return format!("{prefix}Sources/{module}");
+    let normalized = path.replace('\\', "/");
+    for marker in ["Sources/", "Tests/"] {
+        if let Some((prefix, rest)) = normalized.split_once(marker) {
+            if let Some((module, _)) = rest.split_once('/') {
+                return format!("{prefix}{marker}{module}");
+            }
         }
     }
-    Path::new(path)
-        .parent()
-        .map(|directory| directory.to_string_lossy().into_owned())
+    normalized
+        .split_once('/')
+        .map(|(top, _)| top.to_string())
         .unwrap_or_default()
 }
 

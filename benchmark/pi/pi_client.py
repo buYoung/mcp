@@ -68,9 +68,9 @@ def private_root(folder: Path) -> Path:
 
 
 def requested_model(provider: str, model: str) -> str:
-    # Pinned bridge 0.13.1 models.ts: Opus 5.5 is in MEASURED_ONE_M.
+    # Pinned bridge 0.14.17 policy.ts: Opus 5.6 is in MEASURED_ONE_M.
     if provider == "claude-bridge":
-        require(model == "claude-opus-5-5", "unreviewed Claude runtime model mapping")
+        require(model == "claude-opus-5-6", "unreviewed Claude runtime model mapping")
         return model + "[1m]"
     return model
 
@@ -85,7 +85,7 @@ def local_endpoint_url(value: str) -> str:
 
 
 def write_models(agent_dir: Path, provider: str, *, local_endpoint: str | None = None) -> None:
-    models = {"providers": {provider: {"apiKey": "$" + TOKEN_ENV}}} if provider == "openai-codex" else {}
+    models = {"providers": {provider: {"apiKey": "$" + TOKEN_ENV}} if provider == "openai-codex" else {}}
     if local_endpoint is not None:
         require(provider == "openai-codex", "models.json endpoint seam is openai-codex only")
         models["providers"][provider]["baseUrl"] = local_endpoint_url(local_endpoint)
@@ -95,7 +95,7 @@ def write_models(agent_dir: Path, provider: str, *, local_endpoint: str | None =
 
 def validate_models(agent_dir: Path, provider: str, *, local_endpoint: str | None = None) -> None:
     # Exact allowlist also prevents api/provider/model overrides from bypassing the pinned transport.
-    expected = {"providers": {provider: {"apiKey": "$" + TOKEN_ENV}}} if provider == "openai-codex" else {}
+    expected = {"providers": {provider: {"apiKey": "$" + TOKEN_ENV}} if provider == "openai-codex" else {}}
     if local_endpoint is not None:
         require(provider == "openai-codex", "models.json endpoint seam is openai-codex only")
         expected["providers"][provider]["baseUrl"] = local_endpoint_url(local_endpoint)
@@ -176,7 +176,7 @@ def capabilities(*, toolchain: dict | None = None) -> dict:
         help_text = probes["help"]["output"]
         models = {tuple(line.split()[:2]) for line in probes["models"]["output"].splitlines()}
         require({("openai-codex", "gpt-6.2-sol"), ("openai-codex", "gpt-6.2-astra"),
-                 ("claude-bridge", "claude-opus-5-5")} <= models, "pinned pi 모델 목록 누락")
+                 ("claude-bridge", "claude-opus-5-6")} <= models, "pinned pi 모델 목록 누락")
         require(probes["private_auth_reference"]["output"].strip() == "ready", "private pi auth reference 오류")
         require("--no-mcp" in probes["mcp_adapter_help"]["output"], "pi MCP option 누락")
     flags = ["--no-tools", "--no-mcp", "--no-extensions", "--no-approve", "--offline", "--session-dir", "--thinking"]
@@ -413,12 +413,6 @@ def _launch(folder: Path, spec: dict, relay_settings: dict | None, *, server: di
     write_json(agent / "settings.json", settings, exclusive=True)
     args = [tools["node"], tools["pi_cli"], *PRIVATE_FLAGS, "--provider", provider, "--model", spec["model"],
             "--thinking", spec["reasoning_effort"], "--session-dir", str(sessions)]
-    if mode == "codemode":
-        # Built-in is replaceable; only the models API is turned off.
-        extension = agent / "script-tools.mjs"
-        factory = Path(tools["pi_cli"]).parent / "extensions/codemode/index.js"
-        extension.write_text(codemode_extension_source(factory))
-        args += ["-e", str(extension)]
     if reading:
         args += ["-e", str(read_tools(reading, folder, agent, Path(tools["pi_cli"])))]
     if is_claude:
@@ -469,6 +463,12 @@ def _launch(folder: Path, spec: dict, relay_settings: dict | None, *, server: di
     if not relay_settings:
         args += (["--no-mcp", "--tools", ",".join([*NATIVE_TOOLS, *(["codemode"] if mode == "codemode" else [])])]
                  if native else ["--no-mcp", "--no-tools"])
+    if mode == "codemode":
+        # Built-in is replaceable; load after mcp-adapter so before_agent_start sees registered MCP tools.
+        extension = agent / "script-tools.mjs"
+        factory = Path(tools["pi_cli"]).parent / "extensions/codemode/index.js"
+        extension.write_text(codemode_extension_source(factory))
+        args += ["-e", str(extension)]
     # A loopback-only test launch must never touch operator credentials.
     if provider == "openai-codex" and local_endpoint is not None:
         from .pi_audit import dummy_token

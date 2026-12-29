@@ -81,14 +81,17 @@ fn enclosing_prefixes(scope: &str) -> Vec<&str> {
 }
 
 fn swift_module(path: &str) -> String {
-    if let Some((prefix, rest)) = path.split_once("Sources/") {
-        if let Some((module, _)) = rest.split_once('/') {
-            return format!("{prefix}Sources/{module}");
+    let normalized = path.replace('\\', "/");
+    for marker in ["Sources/", "Tests/"] {
+        if let Some((prefix, rest)) = normalized.split_once(marker) {
+            if let Some((module, _)) = rest.split_once('/') {
+                return format!("{prefix}{marker}{module}");
+            }
         }
     }
-    Path::new(path)
-        .parent()
-        .map(|directory| directory.to_string_lossy().replace('\\', "/"))
+    normalized
+        .split_once('/')
+        .map(|(top, _)| top.to_string())
         .unwrap_or_default()
 }
 

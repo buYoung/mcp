@@ -396,6 +396,8 @@ class WarmSession:
                                 append_jsonl(self.relay.log, {"event": "fresh_http_session", "session_id": product.session_id,
                                     "server_pid": product.http_server.pid, "old_session_deleted": True})
                             initialized = True
+                        elif method == "server/discover":
+                            raise RPCError({"code": -32601, "message": "Method not found"})
                         else:
                             require(initialized, "initialize required")
                             if method == "tools/list":

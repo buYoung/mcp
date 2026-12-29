@@ -87,35 +87,97 @@ pub(crate) fn folder_signature(s: &ExtractedSymbol, tree: &Tree, source: &str) -
             };
             node = next;
         }
-        let parameters = node.child_by_field_name("parameters");
-        if let Some(parameters) = parameters {
-            let mut cursor = parameters.walk();
-            let types = if matches!(node.kind(), "function_item" | "function_signature_item") {
-                parameters
-                    .named_children(&mut cursor)
-                    .filter(|p| !p.kind().contains("comment"))
-                    .filter_map(|p| text(p.child_by_field_name("type").unwrap_or(p), source))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+        let parameters = node.child_by_field_name("parameters").or_else(|| {
+            let mut cursor = node.walk();
+            let found = node.named_children(&mut cursor).find(|c| {
+                matches!(
+                    c.kind(),
+                    "function_value_parameters" | "formal_parameters" | "parameter_list"
+                )
+            });
+            found
+        });
+        let direct_swift_params: Vec<String> = if parameters.is_none()
+            && matches!(
+                node.kind(),
+                "function_declaration" | "protocol_function_declaration" | "init_declaration"
+            ) {
+            let mut cursor = node.walk();
+            node.named_children(&mut cursor)
+                .filter(|c| c.kind() == "parameter")
+                .filter_map(|c| text(c, source))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if parameters.is_some() || !direct_swift_params.is_empty() {
+            let types = if let Some(parameters) = parameters {
+                let mut cursor = parameters.walk();
+                if matches!(node.kind(), "function_item" | "function_signature_item") {
+                    parameters
+                        .named_children(&mut cursor)
+                        .filter(|p| !p.kind().contains("comment"))
+                        .filter_map(|p| text(p.child_by_field_name("type").unwrap_or(p), source))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                } else {
+                    // Retain named/default/grouped parameters where removing names
+                    // could change arity or erase pointer/type annotations.
+                    let value = text(parameters, source).unwrap_or_default();
+                    value
+                        .strip_prefix('(')
+                        .and_then(|value| value.strip_suffix(')'))
+                        .unwrap_or(&value)
+                        .to_string()
+                }
             } else {
-                // Retain named/default/grouped parameters where removing names
-                // could change arity or erase pointer/type annotations.
-                let value = text(parameters, source).unwrap_or_default();
-                value
-                    .strip_prefix('(')
-                    .and_then(|value| value.strip_suffix(')'))
-                    .unwrap_or(&value)
-                    .to_string()
+                direct_swift_params.join(", ")
             };
             let generics = node
                 .child_by_field_name("type_parameters")
+                .or_else(|| {
+                    let mut cursor = node.walk();
+                    let found = node
+                        .named_children(&mut cursor)
+                        .find(|c| c.kind() == "type_parameters");
+                    found
+                })
                 .and_then(|n| text(n, source))
                 .unwrap_or_default();
-            let result = ["return_type", "result", "type"]
+            let result = ["return_type", "returns", "result", "type"]
                 .iter()
                 .find_map(|field| {
                     node.child_by_field_name(field)
                         .and_then(|n| text(n, source))
+                })
+                .or_else(|| {
+                    if parameters.is_some_and(|p| p.kind() == "function_value_parameters") {
+                        let mut saw_params = false;
+                        let mut cursor = node.walk();
+                        for child in node.named_children(&mut cursor) {
+                            if child.kind() == "function_value_parameters" {
+                                saw_params = true;
+                                continue;
+                            }
+                            if !saw_params {
+                                continue;
+                            }
+                            if matches!(child.kind(), "function_body" | "type_constraints") {
+                                break;
+                            }
+                            if matches!(
+                                child.kind(),
+                                "user_type"
+                                    | "nullable_type"
+                                    | "non_nullable_type"
+                                    | "function_type"
+                                    | "parenthesized_type"
+                            ) {
+                                return text(child, source);
+                            }
+                        }
+                    }
+                    None
                 })
                 .map(|value| format!(" -> {}", value.trim_start_matches(':').trim()))
                 .unwrap_or_default();
@@ -140,7 +202,7 @@ pub(crate) fn callable(s: &ExtractedSymbol) -> bool {
 pub(crate) fn container(s: &ExtractedSymbol) -> bool {
     matches!(
         s.kind.as_str(),
-        "class" | "impl" | "struct" | "interface" | "trait" | "type" | "enum"
+        "class" | "impl" | "struct" | "interface" | "trait" | "type" | "enum" | "record" | "object"
     )
 }
 

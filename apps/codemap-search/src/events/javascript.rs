@@ -550,14 +550,18 @@ impl<'a> JsGraph<'a> {
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or("");
-        if matches!(extension, "js" | "mjs" | "cjs") {
+        const KNOWN_EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs"];
+        if matches!(extension, "js" | "jsx" | "mjs" | "cjs") {
             for ext in ["ts", "tsx", "mts", "cts"] {
                 paths.push(normalized.with_extension(ext));
             }
         }
-        if extension.is_empty() {
-            for ext in ["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs"] {
-                paths.push(normalized.with_extension(ext));
+        if !KNOWN_EXTS.contains(&extension) {
+            for ext in KNOWN_EXTS {
+                let mut appended = normalized.as_os_str().to_owned();
+                appended.push(".");
+                appended.push(ext);
+                paths.push(PathBuf::from(appended));
                 paths.push(normalized.join(format!("index.{ext}")));
             }
         }

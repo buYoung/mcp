@@ -570,6 +570,9 @@ pub(super) fn scan_workspace(
                 let display = crate::workspace::shown_path(
                     crate::workspace::walk_entry_display_path(&entry, &canonical_root, &raw_root),
                 );
+                if options.file_filter.is_some_and(|allow| !allow(&display)) {
+                    continue;
+                }
                 if !scan_file(
                     &mut searcher,
                     &mut budgets,

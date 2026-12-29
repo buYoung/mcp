@@ -86,7 +86,7 @@ def fixture_usage(input_tokens=100, output_tokens=20, cached_input_tokens=30):
 class BenchChecks(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.bin = self.root / "bin"
         self.bin.mkdir()
         codex = self.bin / "codex"
@@ -571,7 +571,7 @@ class BenchChecks(unittest.TestCase):
                 relay = {"arm": arm, "source": str(source), "rg_binary": str(rg), "fd_binary": str(rg), "enabled_tools": ["graph_stats"]}
                 folder = self.root / arm / mode
                 folder.mkdir()
-                spec = settings.execution_settings("claude-opus-5-5")
+                spec = settings.execution_settings("claude-opus-5-6")
                 spec["measurement_mode"] = mode
                 argv, cwd, env, channel = pi_client.launch(folder, spec, relay, server=server,
                     local_endpoint="http://127.0.0.1:20850", credential=claude_auth.Credential("fake-oauth-only"))
@@ -971,7 +971,7 @@ console.log(JSON.stringify(out));
                     runner.execute_model(self.root / backend, "fixture", settings=spec)
         subject = routes.arm_contracts()[0]
         self.assertEqual((subject["version"], subject["git_ref"], subject["commit"]),
-                         ("1.1.0", "trial-zed-compact-v1", "a0fbbfe8bf17591cb00f70f3a2b24cf535f9186b"))
+                         ("1.3.0", "codemap-v1.3.0", "dab5aba9bcfb86743d2cc7b7606a7cdfbd7f3453"))
 
     def test_pi_codemode_extension_keeps_native_execution_and_disables_models(self):
         from .pi_client import codemode_extension_source
@@ -1121,7 +1121,7 @@ for (const options of [null, {timeout_ms:900}, {max_output_tokens:32}]) {
         self.assertLess(result["elapsed_seconds"], 5)
 
     def test_explicit_settings_version_and_usage_reach_execution(self):
-        spec = settings.execution_settings("claude-opus-5-5")
+        spec = settings.execution_settings("claude-opus-5-6")
         spec["preparation_only"] = False
         spec["grader_timeout_seconds"] = 3
         cli = self.root / "fake_pi.py"

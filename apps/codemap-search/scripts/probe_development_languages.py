@@ -31,7 +31,7 @@ def main():
         name = language["language"]
         if name in {"rust", "go"} or args.language and name not in args.language:
             continue
-        for profile in dict.fromkeys(args.profile or ("default", "structural")):
+        for profile in dict.fromkeys(args.profile or ("default",)):
             root = output / f"{name}-{profile}" / "worktree"
             root.mkdir(parents=True)
             subprocess.run(["git", "init", "--quiet", str(root)], check=True)
